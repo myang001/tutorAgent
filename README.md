@@ -1,0 +1,102 @@
+# NSW Year 8 Maths Question Agent (MVP1)
+
+> [!WARNING]
+> `SKIP_SSL_VERIFY=true` is enabled by default for **all environments** in this MVP.
+> This disables TLS certificate verification for OpenAI HTTP requests and is unsafe for production.
+> Switch `SKIP_SSL_VERIFY=false` before any production deployment.
+
+FastAPI + LangChain service that generates Year 8 NSW Australia maths questions using OpenAI (`gpt-4.1`).
+
+## Features
+
+- GET API endpoint: `/questions`
+- Returns `list[object]` where each item has:
+  - `question` (string)
+  - `difficulty` (`easy` | `medium` | `hard`)
+- Optional query parameter:
+  - `difficulty` -> `easy`, `medium`, or `hard`
+- Defaults:
+  - `learning_area` -> `general` when missing or whitespace-only
+  - `count` -> `5` when missing
+  - `count` is clamped to max `10`
+- On provider/parsing failures, returns `502`
+- With `DEBUG_ERRORS=true` (default), `502` includes provider message + raw traceback
+
+## Project Structure
+
+- `app/main.py`: FastAPI routes and error mapping
+- `app/agent.py`: LangChain + OpenAI question generation
+- `app/config.py`: environment-backed settings
+- `tests/test_questions_api.py`: API behavior tests
+- `scripts/run_local.py`: tiny local runner
+
+## Setup
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Set your key in `.env`:
+
+```text
+OPENAI_API_KEY=your_real_key_here
+```
+
+## Run
+
+```powershell
+python scripts/run_local.py
+```
+
+Or with uvicorn directly:
+
+```powershell
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+## API Usage
+
+Health check:
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/health"
+```
+
+Questions with defaults (`learning_area=general`, `count=5`, mixed difficulty):
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions"
+```
+
+Questions with explicit input (count is clamped to 10):
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=algebra&count=15"
+```
+
+Questions with explicit difficulty:
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=ratio&difficulty=hard&count=5"
+```
+
+Example response shape:
+
+```json
+[
+  {
+    "question": "A school canteen sells meal deals...",
+    "difficulty": "medium"
+  }
+]
+```
+
+## Test
+
+```powershell
+pytest -q
+```
