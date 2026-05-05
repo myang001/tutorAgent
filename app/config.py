@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     default_learning_area: str = Field(default="general", alias="DEFAULT_LEARNING_AREA")
     default_count: int = Field(default=5, alias="DEFAULT_QUESTION_COUNT")
     max_count: int = Field(default=10, alias="MAX_QUESTION_COUNT")
+    default_show_solution: bool = Field(default=True, alias="DEFAULT_SHOW_SOLUTION")
 
     model_config = SettingsConfigDict(
         env_file=".env",

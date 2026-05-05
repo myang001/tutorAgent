@@ -1,5 +1,5 @@
 import json
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -13,12 +13,13 @@ ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
 SYSTEM_PROMPT = """
 You are a mathematics question generator for a Year 8 student in NSW, Australia.
 Follow NSW Stage 4 curriculum expectations in difficulty, language, and topic depth.
-Generate only maths questions and do not include solutions, hints, or explanations.
 Every question must be in problem-solving format (real-world or scenario-based, multi-step where appropriate).
 Do not output drill-style, single-expression, or direct compute-only questions.
 Return exactly a JSON array where each item is an object with:
 - "question": non-empty string
 - "difficulty": one of "easy", "medium", or "hard"
+- if show_solution=true, include "solution_steps": non-empty array of strings
+- if show_solution=false, do not include "solution_steps"
 No markdown and no extra text.
 """.strip()
 
@@ -39,7 +40,11 @@ def _extract_text_content(content: Any) -> str:
     return str(content)
 
 
-def _parse_questions(raw_text: str, requested_difficulty: str | None) -> list[dict[str, str]]:
+def _parse_questions(
+    raw_text: str,
+    requested_difficulty: str | None,
+    show_solution: bool,
+) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
@@ -48,7 +53,7 @@ def _parse_questions(raw_text: str, requested_difficulty: str | None) -> list[di
     if not isinstance(data, list) or not data:
         raise ValueError("LLM response is not a non-empty JSON array.")
 
-    parsed: list[dict[str, str]] = []
+    parsed: list[dict[str, Any]] = []
     for item in data:
         if not isinstance(item, dict):
             raise ValueError("Each item must be a JSON object with question and difficulty.")
@@ -65,7 +70,27 @@ def _parse_questions(raw_text: str, requested_difficulty: str | None) -> list[di
         if requested_difficulty and normalized_difficulty != requested_difficulty:
             raise ValueError("LLM response difficulty does not match requested difficulty.")
 
-        parsed.append({"question": question.strip(), "difficulty": normalized_difficulty})
+        parsed_item: dict[str, Any] = {
+            "question": question.strip(),
+            "difficulty": normalized_difficulty,
+        }
+
+        if show_solution:
+            solution_steps = item.get("solution_steps")
+            if not isinstance(solution_steps, list) or not solution_steps:
+                raise ValueError("Each item must include non-empty 'solution_steps' when show_solution is true.")
+
+            normalized_steps = [
+                step.strip()
+                for step in solution_steps
+                if isinstance(step, str) and step.strip()
+            ]
+            if len(normalized_steps) != len(solution_steps):
+                raise ValueError("'solution_steps' must contain non-empty strings only.")
+
+            parsed_item["solution_steps"] = normalized_steps
+
+        parsed.append(parsed_item)
 
     return parsed
 
@@ -74,8 +99,9 @@ def generate_questions(
     learning_area: str,
     count: int,
     difficulty: str | None,
+    show_solution: bool,
     settings: Settings,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     if not settings.openai_api_key:
         raise RuntimeError("Missing OPENAI_API_KEY.")
 
@@ -84,11 +110,17 @@ def generate_questions(
         if difficulty
         else "Target difficulty: choose a balanced mix of easy, medium, and hard where suitable.\n"
     )
+    solution_instruction = (
+        "show_solution=true: include clear step-by-step solution_steps for each question.\n"
+        if show_solution
+        else "show_solution=false: do not include any solution, hint, or explanation fields.\n"
+    )
 
     user_prompt = (
         f"Learning area: {learning_area}\n"
         f"Number of questions: {count}\n"
         f"{difficulty_instruction}"
+        f"{solution_instruction}"
         "Generate questions suitable for Year 8 NSW curriculum in problem-solving format only."
     )
 
@@ -98,7 +130,7 @@ def generate_questions(
     try:
         llm = ChatOpenAI(
             model=settings.openai_model,
-            api_key=settings.openai_api_key,
+            api_key=cast(Any, settings.openai_api_key),
             temperature=0.3,
             timeout=settings.openai_timeout_seconds,
             http_client=http_client,
@@ -110,7 +142,11 @@ def generate_questions(
             ]
         )
         raw_text = _extract_text_content(response.content)
-        questions = _parse_questions(raw_text, requested_difficulty=difficulty)
+        questions = _parse_questions(
+            raw_text,
+            requested_difficulty=difficulty,
+            show_solution=show_solution,
+        )
     finally:
         http_client.close()
 

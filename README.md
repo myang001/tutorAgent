@@ -12,12 +12,15 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 - GET API endpoint: `/questions`
 - Browser UI at `/` for selecting learning area, question count, and difficulty
 - Browser UI includes difficulty toggle buttons to filter returned questions by response difficulty
-- Browser UI includes `Download PDF` to export the currently visible questions
+- Browser UI includes `Download PDF` to export the currently visible questions (questions only, no solution steps)
+- Browser UI includes a per-question solution-step toggle (collapsed by default)
 - Returns `list[object]` where each item has:
   - `question` (string)
   - `difficulty` (`easy` | `medium` | `hard`)
+  - `solution_steps` (`list[string]`, included by default)
 - Optional query parameter:
   - `difficulty` -> `easy`, `medium`, or `hard`
+  - `show_solution` -> `true` or `false` (defaults from `DEFAULT_SHOW_SOLUTION`)
 - Defaults:
   - `learning_area` -> `general` when missing or whitespace-only
   - `count` -> `5` when missing
@@ -79,7 +82,15 @@ Use the form to:
 - choose between 1 and 10 questions
 - optionally set difficulty to `easy`, `medium`, or `hard`
 - use the `All / Easy / Medium / Hard` toggle buttons to filter the questions already returned on screen
-- click `Download PDF` to export the currently visible (filtered) questions with metadata
+- click `Download PDF` to export the currently visible (filtered) question statements with metadata
+
+Solution-step behavior is controlled by API defaults:
+
+Environment-driven default:
+
+- set `DEFAULT_SHOW_SOLUTION=true` or `DEFAULT_SHOW_SOLUTION=false` in `.env`
+- when `show_solution` is omitted from requests, the API uses `DEFAULT_SHOW_SOLUTION`
+- the UI provides `Show solution steps` toggles only when `solution_steps` are present
 
 Health check:
 
@@ -105,13 +116,24 @@ Questions with explicit difficulty:
 Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=ratio&difficulty=hard&count=5"
 ```
 
+Questions without solution steps:
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=algebra&count=5&show_solution=false"
+```
+
 Example response shape:
 
 ```json
 [
   {
     "question": "A school canteen sells meal deals...",
-    "difficulty": "medium"
+    "difficulty": "medium",
+    "solution_steps": [
+      "Define variables for each meal deal component.",
+      "Set up an equation using the given prices.",
+      "Solve the equation and check the result in context."
+    ]
   }
 ]
 ```

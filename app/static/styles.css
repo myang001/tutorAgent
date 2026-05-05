@@ -79,6 +79,7 @@ h2 {
     font-size: 0.95rem;
 }
 
+
 select,
 input,
 button {
@@ -250,6 +251,44 @@ button:disabled {
     border-radius: 999px;
     padding: 6px 10px;
     font-weight: 700;
+}
+
+.question-solutions {
+    margin-top: 12px;
+}
+
+.solution-toggle-button {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    font-weight: 700;
+}
+
+.solution-toggle-button:hover {
+    background: #eef4ff;
+}
+
+.solution-toggle-button[aria-expanded="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.solution-steps-container[hidden] {
+    display: none;
+}
+
+.solution-steps {
+    margin: 12px 0 0;
+    padding-left: 20px;
+    color: var(--text);
+}
+
+.solution-steps li {
+    margin-bottom: 6px;
 }
 
 @media (max-width: 640px) {

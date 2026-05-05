@@ -43,6 +43,16 @@ function updateDownloadButtonState() {
     downloadPdfButton.disabled = getFilteredQuestions().length === 0;
 }
 
+function renderSolutionSteps(solutionSteps) {
+    if (!Array.isArray(solutionSteps) || !solutionSteps.length) {
+        return "";
+    }
+
+    return `<ol class="solution-steps">${solutionSteps
+        .map((step) => `<li>${escapeHtml(step)}</li>`)
+        .join("")}</ol>`;
+}
+
 function renderQuestions() {
     const questions = getFilteredQuestions();
 
@@ -57,20 +67,84 @@ function renderQuestions() {
 
     resultsElement.innerHTML = questions
         .map(
-            (item) => `
+            (item, index) => {
+                const hasSolutionSteps = Array.isArray(item.solution_steps) && item.solution_steps.length;
+                const detailsId = `solution-steps-${index}`;
+
+                return `
                 <li>
                     <article class="question-card">
                         <p class="question-text">${escapeHtml(item.question)}</p>
                         <span class="question-meta">Difficulty: ${escapeHtml(item.difficulty)}</span>
+                        ${hasSolutionSteps
+                            ? `<div class="question-solutions">
+                                    <button
+                                        type="button"
+                                        class="solution-toggle-button"
+                                        data-question-index="${index}"
+                                        aria-expanded="false"
+                                        aria-controls="${detailsId}"
+                                    >
+                                        Show solution steps
+                                    </button>
+                                    <div id="${detailsId}" class="solution-steps-container" hidden></div>
+                                </div>`
+                            : ""
+                        }
                     </article>
                 </li>
-            `
+            `;
+            }
         )
         .join("");
 
     const suffix = activeDifficultyFilter === "all" ? "" : ` (${activeDifficultyFilter})`;
     resultCountElement.textContent = `${questions.length} question${questions.length === 1 ? "" : "s"}${suffix}`;
     updateDownloadButtonState();
+}
+
+function toggleSolutionSteps(toggleButton) {
+    const questionIndex = Number.parseInt(toggleButton.dataset.questionIndex || "", 10);
+    if (Number.isNaN(questionIndex)) {
+        return;
+    }
+
+    const detailsId = toggleButton.getAttribute("aria-controls");
+    if (!detailsId) {
+        return;
+    }
+
+    const detailsElement = document.getElementById(detailsId);
+    if (!detailsElement) {
+        return;
+    }
+
+    const isExpanded = toggleButton.getAttribute("aria-expanded") === "true";
+    if (isExpanded) {
+        toggleButton.setAttribute("aria-expanded", "false");
+        toggleButton.textContent = "Show solution steps";
+        detailsElement.hidden = true;
+        return;
+    }
+
+    if (!detailsElement.innerHTML.trim()) {
+        const questions = getFilteredQuestions();
+        const selectedQuestion = questions[questionIndex];
+        detailsElement.innerHTML = renderSolutionSteps(selectedQuestion?.solution_steps);
+    }
+
+    toggleButton.setAttribute("aria-expanded", "true");
+    toggleButton.textContent = "Hide solution steps";
+    detailsElement.hidden = false;
+}
+
+function handleSolutionToggleClick(event) {
+    const toggleButton = event.target.closest(".solution-toggle-button");
+    if (!toggleButton || !resultsElement.contains(toggleButton)) {
+        return;
+    }
+
+    toggleSolutionSteps(toggleButton);
 }
 
 function updateToggleButtons() {
@@ -221,6 +295,7 @@ async function fetchQuestions(event) {
 
 form.addEventListener("submit", fetchQuestions);
 filterButtons.forEach((button) => button.addEventListener("click", handleFilterClick));
+resultsElement.addEventListener("click", handleSolutionToggleClick);
 if (downloadPdfButton) {
     downloadPdfButton.addEventListener("click", downloadQuestionsPdf);
 }
