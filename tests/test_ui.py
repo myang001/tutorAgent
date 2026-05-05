@@ -11,9 +11,15 @@ def test_root_serves_ui_page():
 
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "Generate problem-solving questions" in response.text
+    assert "Maths Question Generator" in response.text
     assert "learning-area" in response.text
     assert "difficulty" in response.text
+    assert 'data-filter="all"' in response.text
+    assert 'data-filter="easy"' in response.text
+    assert 'data-filter="medium"' in response.text
+    assert 'data-filter="hard"' in response.text
+    assert 'id="download-pdf-button"' in response.text
+    assert "jspdf.umd.min.js" in response.text
 
 
 def test_static_assets_are_available():
@@ -21,7 +27,10 @@ def test_static_assets_are_available():
     js_response = client.get("/static/app.js")
 
     assert css_response.status_code == 200
-    assert "background" in css_response.text
+    assert ".difficulty-toggle" in css_response.text
+    assert ".download-button" in css_response.text
     assert js_response.status_code == 200
-    assert "fetchQuestions" in js_response.text
+    assert "handleFilterClick" in js_response.text
+    assert "activeDifficultyFilter" in js_response.text
+    assert "downloadQuestionsPdf" in js_response.text
 

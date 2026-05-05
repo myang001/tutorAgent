@@ -7,6 +7,16 @@ const statusElement = document.getElementById("status");
 const errorElement = document.getElementById("error");
 const resultsElement = document.getElementById("results");
 const resultCountElement = document.getElementById("result-count");
+const downloadPdfButton = document.getElementById("download-pdf-button");
+const filterButtons = Array.from(document.querySelectorAll(".toggle-button"));
+
+let allQuestions = [];
+let activeDifficultyFilter = "all";
+let lastRequest = {
+    learningArea: "general",
+    count: 5,
+    difficulty: "any"
+};
 
 function escapeHtml(value) {
     return value
@@ -17,10 +27,31 @@ function escapeHtml(value) {
         .replaceAll("'", "&#39;");
 }
 
-function renderQuestions(questions) {
+function getFilteredQuestions() {
+    if (activeDifficultyFilter === "all") {
+        return allQuestions;
+    }
+
+    return allQuestions.filter((item) => item.difficulty === activeDifficultyFilter);
+}
+
+function updateDownloadButtonState() {
+    if (!downloadPdfButton) {
+        return;
+    }
+
+    downloadPdfButton.disabled = getFilteredQuestions().length === 0;
+}
+
+function renderQuestions() {
+    const questions = getFilteredQuestions();
+
     if (!questions.length) {
         resultsElement.innerHTML = "";
-        resultCountElement.textContent = "0 questions";
+        resultCountElement.textContent = allQuestions.length
+            ? `0 questions for ${activeDifficultyFilter}`
+            : "0 questions";
+        updateDownloadButtonState();
         return;
     }
 
@@ -37,7 +68,99 @@ function renderQuestions(questions) {
         )
         .join("");
 
-    resultCountElement.textContent = `${questions.length} question${questions.length === 1 ? "" : "s"}`;
+    const suffix = activeDifficultyFilter === "all" ? "" : ` (${activeDifficultyFilter})`;
+    resultCountElement.textContent = `${questions.length} question${questions.length === 1 ? "" : "s"}${suffix}`;
+    updateDownloadButtonState();
+}
+
+function updateToggleButtons() {
+    filterButtons.forEach((button) => {
+        const isActive = button.dataset.filter === activeDifficultyFilter;
+        button.classList.toggle("is-active", isActive);
+        button.setAttribute("aria-pressed", String(isActive));
+    });
+}
+
+function handleFilterClick(event) {
+    const nextFilter = event.currentTarget.dataset.filter;
+    activeDifficultyFilter = nextFilter || "all";
+    updateToggleButtons();
+    renderQuestions();
+}
+
+function toKebabCase(value) {
+    return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+function downloadQuestionsPdf() {
+    errorElement.textContent = "";
+
+    const filteredQuestions = getFilteredQuestions();
+    if (!filteredQuestions.length) {
+        statusElement.textContent = "No questions available to export.";
+        updateDownloadButtonState();
+        return;
+    }
+
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+        errorElement.textContent = "PDF library is not available. Refresh the page and try again.";
+        return;
+    }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const marginX = 48;
+    const marginY = 52;
+    const contentWidth = pageWidth - (marginX * 2);
+    const lineHeight = 18;
+    let y = marginY;
+
+    function ensureSpace(heightNeeded) {
+        if (y + heightNeeded > pageHeight - marginY) {
+            doc.addPage();
+            y = marginY;
+        }
+    }
+
+    function writeLine(text, fontSize = 11, isBold = false) {
+        doc.setFont("helvetica", isBold ? "bold" : "normal");
+        doc.setFontSize(fontSize);
+        ensureSpace(lineHeight);
+        doc.text(text, marginX, y);
+        y += lineHeight;
+    }
+
+    writeLine("NSW Year 8 Maths Question Set", 16, true);
+    y += 2;
+
+    writeLine(`Generated: ${new Date().toLocaleString()}`);
+    writeLine(`Learning area: ${lastRequest.learningArea}`);
+    writeLine(`Requested count: ${lastRequest.count}`);
+    writeLine(`Requested difficulty: ${lastRequest.difficulty}`);
+    writeLine(`Visible filter: ${activeDifficultyFilter}`);
+    y += 6;
+
+    filteredQuestions.forEach((item, index) => {
+        const heading = `Q${index + 1} (${item.difficulty})`;
+        writeLine(heading, 12, true);
+
+        const wrappedLines = doc.splitTextToSize(item.question, contentWidth);
+        wrappedLines.forEach((line) => {
+            writeLine(line, 11, false);
+        });
+
+        y += 8;
+    });
+
+    const fileDate = new Date().toISOString().slice(0, 10);
+    const areaPart = toKebabCase(lastRequest.learningArea) || "general";
+    const filterPart = toKebabCase(activeDifficultyFilter) || "all";
+    const filename = `maths-questions-${areaPart}-${filterPart}-${fileDate}.pdf`;
+
+    doc.save(filename);
+    statusElement.textContent = `Downloaded PDF: ${filename}`;
 }
 
 async function fetchQuestions(event) {
@@ -57,11 +180,21 @@ async function fetchQuestions(event) {
         params.set("difficulty", difficulty);
     }
 
+    lastRequest = {
+        learningArea: learningArea || "general",
+        count: safeCount,
+        difficulty: difficulty || "any"
+    };
+
     submitButton.disabled = true;
     statusElement.textContent = "Generating questions...";
     errorElement.textContent = "";
+    allQuestions = [];
     resultsElement.innerHTML = "";
     resultCountElement.textContent = "";
+    activeDifficultyFilter = "all";
+    updateToggleButtons();
+    updateDownloadButtonState();
 
     try {
         const response = await fetch(`/questions?${params.toString()}`);
@@ -69,10 +202,13 @@ async function fetchQuestions(event) {
 
         if (!response.ok) {
             const detail = payload?.detail ?? "Unable to generate questions.";
-            throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail, null, 2));
+            errorElement.textContent = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
+            statusElement.textContent = "";
+            return;
         }
 
-        renderQuestions(Array.isArray(payload) ? payload : []);
+        allQuestions = Array.isArray(payload) ? payload : [];
+        renderQuestions();
         statusElement.textContent = "Questions generated successfully.";
     } catch (error) {
         errorElement.textContent = error instanceof Error ? error.message : String(error);
@@ -84,4 +220,10 @@ async function fetchQuestions(event) {
 }
 
 form.addEventListener("submit", fetchQuestions);
+filterButtons.forEach((button) => button.addEventListener("click", handleFilterClick));
+if (downloadPdfButton) {
+    downloadPdfButton.addEventListener("click", downloadQuestionsPdf);
+}
+updateToggleButtons();
+updateDownloadButtonState();
 

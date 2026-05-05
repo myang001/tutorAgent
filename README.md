@@ -11,6 +11,8 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 
 - GET API endpoint: `/questions`
 - Browser UI at `/` for selecting learning area, question count, and difficulty
+- Browser UI includes difficulty toggle buttons to filter returned questions by response difficulty
+- Browser UI includes `Download PDF` to export the currently visible questions
 - Returns `list[object]` where each item has:
   - `question` (string)
   - `difficulty` (`easy` | `medium` | `hard`)
@@ -76,6 +78,8 @@ Use the form to:
 - select a maths learning area
 - choose between 1 and 10 questions
 - optionally set difficulty to `easy`, `medium`, or `hard`
+- use the `All / Easy / Medium / Hard` toggle buttons to filter the questions already returned on screen
+- click `Download PDF` to export the currently visible (filtered) questions with metadata
 
 Health check:
 

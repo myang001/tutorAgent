@@ -10,7 +10,7 @@
     <main class="page">
         <section class="panel hero">
             <p class="eyebrow">NSW Year 8 Maths</p>
-            <h1>Generate problem-solving questions</h1>
+            <h1>Maths Question Generator</h1>
             <p class="subtitle">
                 Choose a learning area, number of questions, and optional difficulty level.
                 The app will generate curriculum-aligned problem-solving questions.
@@ -63,12 +63,25 @@
         <section class="panel">
             <div class="results-header">
                 <h2>Questions</h2>
-                <span id="result-count" class="result-count"></span>
+                <div class="results-tools">
+                    <button id="download-pdf-button" type="button" class="download-button" disabled>
+                        Download PDF
+                    </button>
+                    <fieldset class="difficulty-toggle">
+                        <legend class="visually-hidden">Filter questions by difficulty</legend>
+                        <button type="button" class="toggle-button is-active" data-filter="all">All</button>
+                        <button type="button" class="toggle-button" data-filter="easy">Easy</button>
+                        <button type="button" class="toggle-button" data-filter="medium">Medium</button>
+                        <button type="button" class="toggle-button" data-filter="hard">Hard</button>
+                    </fieldset>
+                    <span id="result-count" class="result-count"></span>
+                </div>
             </div>
             <ol id="results" class="results-list"></ol>
         </section>
     </main>
 
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
     <script src="/static/app.js"></script>
 </body>
 </html>

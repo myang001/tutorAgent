@@ -149,6 +149,71 @@ button:disabled {
     gap: 12px;
 }
 
+.results-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.download-button {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+}
+
+.download-button:hover {
+    background: #eef4ff;
+}
+
+.download-button:disabled {
+    cursor: not-allowed;
+}
+
+.difficulty-toggle {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    border: 0;
+}
+
+.toggle-button {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--text);
+    font-weight: 700;
+}
+
+.toggle-button:hover {
+    background: #eef4ff;
+}
+
+.toggle-button.is-active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}
+
 .result-count {
     color: var(--muted);
     font-size: 0.95rem;
@@ -200,6 +265,27 @@ button:disabled {
     .actions,
     button {
         width: 100%;
+    }
+
+    .results-header,
+    .results-tools {
+        align-items: stretch;
+    }
+
+    .results-header {
+        flex-direction: column;
+    }
+
+    .results-tools {
+        justify-content: flex-start;
+    }
+
+    .toggle-button {
+        width: auto;
+    }
+
+    .download-button {
+        width: auto;
     }
 }
 
