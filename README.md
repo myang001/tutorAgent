@@ -10,6 +10,7 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 ## Features
 
 - GET API endpoint: `/questions`
+- Browser UI at `/` for selecting learning area, question count, and difficulty
 - Returns `list[object]` where each item has:
   - `question` (string)
   - `difficulty` (`easy` | `medium` | `hard`)
@@ -26,8 +27,12 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 
 - `app/main.py`: FastAPI routes and error mapping
 - `app/agent.py`: LangChain + OpenAI question generation
+- `app/static/index.html`: browser UI
+- `app/static/styles.css`: UI styles
+- `app/static/app.js`: browser-side API integration
 - `app/config.py`: environment-backed settings
 - `tests/test_questions_api.py`: API behavior tests
+- `tests/test_ui.py`: UI route and static asset tests
 - `scripts/run_local.py`: tiny local runner
 
 ## Setup
@@ -59,6 +64,18 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ## API Usage
+
+Open the UI in your browser:
+
+```text
+http://127.0.0.1:8000/
+```
+
+Use the form to:
+
+- select a maths learning area
+- choose between 1 and 10 questions
+- optionally set difficulty to `easy`, `medium`, or `hard`
 
 Health check:
 

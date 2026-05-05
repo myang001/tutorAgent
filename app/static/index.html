@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Year 8 Maths Question Agent</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+    <main class="page">
+        <section class="panel hero">
+            <p class="eyebrow">NSW Year 8 Maths</p>
+            <h1>Generate problem-solving questions</h1>
+            <p class="subtitle">
+                Choose a learning area, number of questions, and optional difficulty level.
+                The app will generate curriculum-aligned problem-solving questions.
+            </p>
+        </section>
+
+        <section class="panel">
+            <form id="question-form" class="form-grid">
+                <label class="field">
+                    <span>Learning area</span>
+                    <select id="learning-area" name="learning_area">
+                        <option value="general" selected>General</option>
+                        <option value="number and algebra">Number and Algebra</option>
+                        <option value="fractions and decimals">Fractions and Decimals</option>
+                        <option value="percentages and financial maths">Percentages and Financial Maths</option>
+                        <option value="ratios and rates">Ratios and Rates</option>
+                        <option value="algebra">Algebra</option>
+                        <option value="linear relationships">Linear Relationships</option>
+                        <option value="measurement and geometry">Measurement and Geometry</option>
+                        <option value="area and volume">Area and Volume</option>
+                        <option value="angles and reasoning">Angles and Geometric Reasoning</option>
+                        <option value="statistics and probability">Statistics and Probability</option>
+                    </select>
+                </label>
+
+                <label class="field">
+                    <span>Number of questions</span>
+                    <input id="count" name="count" type="number" min="1" max="10" step="1" value="5" />
+                </label>
+
+                <label class="field">
+                    <span>Difficulty</span>
+                    <select id="difficulty" name="difficulty">
+                        <option value="">Any</option>
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="hard">Hard</option>
+                    </select>
+                </label>
+
+                <div class="actions">
+                    <button id="submit-button" type="submit">Generate questions</button>
+                </div>
+            </form>
+
+            <p id="status" class="status" aria-live="polite"></p>
+            <p id="error" class="error" aria-live="assertive"></p>
+        </section>
+
+        <section class="panel">
+            <div class="results-header">
+                <h2>Questions</h2>
+                <span id="result-count" class="result-count"></span>
+            </div>
+            <ol id="results" class="results-list"></ol>
+        </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
+

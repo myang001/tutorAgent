@@ -1,13 +1,19 @@
 import traceback
-from typing import Literal
+from pathlib import Path
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.agent import generate_questions
 from app.config import Settings, get_settings
 
 app = FastAPI(title="NSW Year 8 Maths Question Agent API", version="0.1.0")
+static_dir = Path(__file__).resolve().parent / "static"
+
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 
 class QuestionItem(BaseModel):
@@ -15,19 +21,28 @@ class QuestionItem(BaseModel):
     difficulty: Literal["easy", "medium", "hard"]
 
 
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(static_dir / "index.html")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/questions", response_model=list[QuestionItem])
+@app.get("/questions", responses={502: {"model": ErrorResponse, "description": "OpenAI provider failure"}})
 def get_questions(
-    learning_area: str | None = Query(default=None, description="Math learning area"),
-    count: int | None = Query(default=None, ge=1, description="Requested question count"),
-    difficulty: Literal["easy", "medium", "hard"] | None = Query(
-        default=None,
-        description="Optional question difficulty: easy, medium, or hard",
-    ),
+    learning_area: Annotated[str | None, Query(description="Math learning area")] = None,
+    count: Annotated[int | None, Query(ge=1, description="Requested question count")] = None,
+    difficulty: Annotated[
+        Literal["easy", "medium", "hard"] | None,
+        Query(description="Optional question difficulty: easy, medium, or hard"),
+    ] = None,
 ) -> list[QuestionItem]:
     settings: Settings = get_settings()
 
@@ -36,12 +51,14 @@ def get_questions(
     clamped_count = min(requested_count, settings.max_count)
 
     try:
-        return generate_questions(
+        generated_questions: list[dict[str, str]] = generate_questions(
             learning_area=normalized_learning_area,
             count=clamped_count,
             difficulty=difficulty,
             settings=settings,
         )
+        question_items: list[QuestionItem] = [QuestionItem.model_validate(item) for item in generated_questions]
+        return question_items
     except Exception as exc:
         if settings.debug_errors:
             trace = traceback.format_exc()
