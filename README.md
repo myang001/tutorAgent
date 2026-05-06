@@ -20,7 +20,6 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
   - `solution_steps` (`list[string]`, included by default)
 - Optional query parameter:
   - `difficulty` -> `easy`, `medium`, or `hard`
-  - `show_solution` -> `true` or `false` (defaults from `DEFAULT_SHOW_SOLUTION`)
 - Defaults:
   - `learning_area` -> `general` when missing or whitespace-only
   - `count` -> `5` when missing
@@ -89,7 +88,7 @@ Solution-step behavior is controlled by API defaults:
 Environment-driven default:
 
 - set `DEFAULT_SHOW_SOLUTION=true` or `DEFAULT_SHOW_SOLUTION=false` in `.env`
-- when `show_solution` is omitted from requests, the API uses `DEFAULT_SHOW_SOLUTION`
+- the API always uses `DEFAULT_SHOW_SOLUTION` to decide whether `solution_steps` are included
 - the UI provides `Show solution steps` toggles only when `solution_steps` are present
 
 Health check:
@@ -116,11 +115,6 @@ Questions with explicit difficulty:
 Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=ratio&difficulty=hard&count=5"
 ```
 
-Questions without solution steps:
-
-```powershell
-Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=algebra&count=5&show_solution=false"
-```
 
 Example response shape:
 

@@ -49,24 +49,19 @@ def get_questions(
         Literal["easy", "medium", "hard"] | None,
         Query(description="Optional question difficulty: easy, medium, or hard"),
     ] = None,
-    show_solution: Annotated[
-        bool | None,
-        Query(description="Whether to include step-by-step solutions in the response"),
-    ] = None,
 ) -> list[QuestionItem]:
     settings: Settings = get_settings()
 
     normalized_learning_area = (learning_area or "").strip() or settings.default_learning_area
     requested_count = count if count is not None else settings.default_count
     clamped_count = min(requested_count, settings.max_count)
-    effective_show_solution = settings.default_show_solution if show_solution is None else show_solution
 
     try:
         generated_questions: list[dict[str, Any]] = generate_questions(
             learning_area=normalized_learning_area,
             count=clamped_count,
             difficulty=difficulty,
-            show_solution=effective_show_solution,
+            show_solution=settings.default_show_solution,
             settings=settings,
         )
         question_items: list[QuestionItem] = [QuestionItem.model_validate(item) for item in generated_questions]

@@ -112,6 +112,32 @@ def test_questions_uses_env_default_show_solution_when_missing(monkeypatch):
     assert "solution_steps" not in response.json()[0]
 
 
+def test_questions_ignores_show_solution_query_param_and_uses_config(monkeypatch):
+    captured = {}
+
+    def fake_generate_questions(
+        learning_area: str,
+        count: int,
+        difficulty: str | None,
+        show_solution: bool,
+        settings: Settings,
+    ) -> list[dict[str, object]]:
+        captured["show_solution"] = show_solution
+        return [{"question": "Q1", "difficulty": "medium"}]
+
+    monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: Settings(OPENAI_API_KEY="test-key", DEFAULT_SHOW_SOLUTION=False),
+    )
+
+    response = client.get("/questions", params={"show_solution": "true", "count": 1})
+
+    assert response.status_code == 200
+    assert captured["show_solution"] is False
+    assert "solution_steps" not in response.json()[0]
+
+
 def test_questions_passes_difficulty(monkeypatch):
     captured = {}
 
@@ -144,29 +170,6 @@ def test_questions_passes_difficulty(monkeypatch):
     assert captured["difficulty"] == "hard"
     assert captured["show_solution"] is True
     assert response.json()[0]["difficulty"] == "hard"
-
-
-def test_questions_can_disable_solution_steps(monkeypatch):
-    captured = {}
-
-    def fake_generate_questions(
-        learning_area: str,
-        count: int,
-        difficulty: str | None,
-        show_solution: bool,
-        settings: Settings,
-    ) -> list[dict[str, object]]:
-        captured["show_solution"] = show_solution
-        return [{"question": "Q1", "difficulty": "medium"}]
-
-    monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
-    monkeypatch.setattr("app.main.get_settings", lambda: Settings(OPENAI_API_KEY="test-key"))
-
-    response = client.get("/questions", params={"show_solution": "false", "count": 1})
-
-    assert response.status_code == 200
-    assert captured["show_solution"] is False
-    assert "solution_steps" not in response.json()[0]
 
 
 def test_questions_returns_502_with_trace_when_debug_enabled(monkeypatch):
