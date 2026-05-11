@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.main import QUESTION_STORE, QUESTION_STORE_LOCK, SUCCESS_RATE_STORE, app
+from app.main import LEARNING_AREA_SUCCESS_RATE_STORE, QUESTION_STORE, QUESTION_STORE_LOCK, SUCCESS_RATE_STORE, app
 
 
 client = TestClient(app)
@@ -10,6 +10,7 @@ client = TestClient(app)
 def _clear_store() -> None:
     with QUESTION_STORE_LOCK:
         QUESTION_STORE.clear()
+        LEARNING_AREA_SUCCESS_RATE_STORE.clear()
         for stats in SUCCESS_RATE_STORE.values():
             stats["attempts"] = 0
             stats["correct"] = 0
@@ -234,6 +235,20 @@ def test_submit_answers_grades_and_updates_success_rate(monkeypatch):
     stats_payload = stats_response.json()
     assert stats_payload["success_rate_by_difficulty"]["easy"]["attempts"] == 1
     assert stats_payload["success_rate_by_difficulty"]["hard"]["attempts"] == 1
+    assert stats_payload["summary"] == {
+        "total_questions_answered": 2,
+        "success_rate": 50.0,
+    }
+    assert stats_payload["details_by_learning_area"]["general"]["easy"] == {
+        "attempts": 1,
+        "correct": 1,
+        "success_rate": 100.0,
+    }
+    assert stats_payload["details_by_learning_area"]["general"]["hard"] == {
+        "attempts": 1,
+        "correct": 0,
+        "success_rate": 0.0,
+    }
 
 
 def test_submit_answers_rejects_duplicate_question_ids(monkeypatch):

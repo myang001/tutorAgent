@@ -21,8 +21,12 @@ def test_root_serves_ui_page():
     assert 'data-filter="hard"' in response.text
     assert 'id="download-pdf-button"' in response.text
     assert 'id="submit-answers-button"' in response.text
+    assert 'id="metrics-toggle-button"' in response.text
+    assert 'id="metrics-refresh-button"' in response.text
+    assert 'id="metrics-panel"' in response.text
+    assert 'id="metrics-summary"' in response.text
+    assert 'id="metrics-details"' in response.text
     assert 'id="submission-summary"' in response.text
-    assert 'id="success-rate"' in response.text
     assert "jspdf.umd.min.js" in response.text
 
 
@@ -34,6 +38,10 @@ def test_static_assets_are_available():
     assert ".difficulty-toggle" in css_response.text
     assert ".download-button" in css_response.text
     assert ".submit-answers-button" in css_response.text
+    assert ".metrics-toggle-button" in css_response.text
+    assert ".metrics-panel" in css_response.text
+    assert ".metrics-bar-track" in css_response.text
+    assert ".metrics-table" in css_response.text
     assert ".answer-options" in css_response.text
     assert ".answer-option" in css_response.text
     assert ".grading-result" in css_response.text
@@ -43,6 +51,9 @@ def test_static_assets_are_available():
     assert "downloadQuestionsPdf" in js_response.text
     assert "renderOptions" in js_response.text
     assert "submitAnswers" in js_response.text
-    assert "renderSuccessRate" in js_response.text
+    assert "renderMetrics" in js_response.text
+    assert "toggleMetrics" in js_response.text
+    assert "fetchMetrics" in js_response.text
+    assert "metrics-table" in js_response.text
     assert "solution_steps" in js_response.text
 

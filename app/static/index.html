@@ -68,8 +68,8 @@
                     <button id="download-pdf-button" type="button" class="download-button" disabled>
                         Download PDF
                     </button>
-                    <button id="submit-answers-button" type="button" class="submit-answers-button" disabled>
-                        Submit answers
+                    <button id="metrics-toggle-button" type="button" class="metrics-toggle-button">
+                        Show metrics
                     </button>
                     <fieldset class="difficulty-toggle">
                         <legend class="visually-hidden">Filter questions by difficulty</legend>
@@ -82,9 +82,22 @@
                 </div>
             </div>
             <ol id="results" class="results-list"></ol>
+            <div class="submission-actions">
+                <button id="submit-answers-button" type="button" class="submit-answers-button" disabled>
+                    Submit answers
+                </button>
+            </div>
             <p id="submission-status" class="status" aria-live="polite"></p>
             <div id="submission-summary" class="submission-summary"></div>
-            <div id="success-rate" class="success-rate"></div>
+            <section id="metrics-panel" class="metrics-panel" hidden>
+                <div class="metrics-panel-header">
+                    <h3>Metrics</h3>
+                    <button id="metrics-refresh-button" type="button" class="metrics-refresh-button">Refresh metrics</button>
+                </div>
+                <p id="metrics-status" class="status" aria-live="polite"></p>
+                <div id="metrics-summary" class="metrics-summary"></div>
+                <div id="metrics-details" class="metrics-details"></div>
+            </section>
         </section>
     </main>
 

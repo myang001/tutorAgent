@@ -9,9 +9,14 @@ const resultsElement = document.getElementById("results");
 const resultCountElement = document.getElementById("result-count");
 const downloadPdfButton = document.getElementById("download-pdf-button");
 const submitAnswersButton = document.getElementById("submit-answers-button");
+const metricsToggleButton = document.getElementById("metrics-toggle-button");
+const metricsRefreshButton = document.getElementById("metrics-refresh-button");
+const metricsPanel = document.getElementById("metrics-panel");
+const metricsStatusElement = document.getElementById("metrics-status");
+const metricsSummaryElement = document.getElementById("metrics-summary");
+const metricsDetailsElement = document.getElementById("metrics-details");
 const submissionStatusElement = document.getElementById("submission-status");
 const submissionSummaryElement = document.getElementById("submission-summary");
-const successRateElement = document.getElementById("success-rate");
 const filterButtons = Array.from(document.querySelectorAll(".toggle-button"));
 
 let allQuestions = [];
@@ -19,6 +24,10 @@ let activeDifficultyFilter = "all";
 let selectedAnswers = {};
 let gradingResultsByQuestionId = {};
 let isSubmittingAnswers = false;
+let isMetricsVisible = false;
+let isFetchingMetrics = false;
+let hasFetchedMetrics = false;
+let cachedMetricsPayload = null;
 let lastRequest = {
     learningArea: "general",
     count: 5,
@@ -249,27 +258,168 @@ function renderSubmissionSummary(payload) {
     submissionSummaryElement.innerHTML = `<p><strong>Score:</strong> ${summary.correct}/${summary.total} (${summary.score_percent}%)</p>`;
 }
 
-function renderSuccessRate(payload) {
-    const rates = payload?.success_rate_by_difficulty;
-    if (!rates || typeof rates !== "object") {
-        successRateElement.innerHTML = "";
+function updateMetricsButtons() {
+    if (metricsToggleButton) {
+        metricsToggleButton.textContent = isMetricsVisible ? "Hide metrics" : "Show metrics";
+    }
+
+    if (metricsRefreshButton) {
+        metricsRefreshButton.disabled = !isMetricsVisible || isFetchingMetrics;
+    }
+}
+
+function setMetricsVisible(nextVisible) {
+    isMetricsVisible = nextVisible;
+    if (metricsPanel) {
+        metricsPanel.hidden = !isMetricsVisible;
+    }
+    updateMetricsButtons();
+}
+
+function renderMetrics(payload) {
+    const summary = payload?.summary;
+    const details = payload?.details_by_learning_area;
+    if (!summary || typeof summary !== "object") {
+        metricsSummaryElement.innerHTML = "";
+        metricsDetailsElement.innerHTML = "";
         return;
     }
 
-    const order = ["easy", "medium", "hard"];
-    const rows = order
+    const totalAnswered = Number(summary.total_questions_answered ?? 0);
+    const successRate = Number(summary.success_rate ?? 0);
+    const difficultyOrder = ["easy", "medium", "hard"];
+    const difficultyBars = difficultyOrder
         .map((difficulty) => {
-            const entry = rates[difficulty];
-            if (!entry) {
-                return "";
-            }
-            return `<li><strong>${escapeHtml(difficulty)}</strong>: ${entry.correct}/${entry.attempts} (${entry.success_rate}%)</li>`;
+            const attempts = Object.values(details || {}).reduce(
+                (acc, areaStats) => acc + Number(areaStats?.[difficulty]?.attempts || 0),
+                0
+            );
+            const correct = Object.values(details || {}).reduce(
+                (acc, areaStats) => acc + Number(areaStats?.[difficulty]?.correct || 0),
+                0
+            );
+            const rate = attempts ? Number(((correct / attempts) * 100).toFixed(2)) : 0;
+            return `<div class="metrics-bar-row">
+                        <span class="metrics-bar-label">${escapeHtml(difficulty)}</span>
+                        <div class="metrics-bar-track"><span class="metrics-bar-fill" style="width: ${Math.min(Math.max(rate, 0), 100)}%"></span></div>
+                        <span class="metrics-bar-value">${rate}%</span>
+                    </div>`;
         })
         .join("");
 
-    successRateElement.innerHTML = rows
-        ? `<p><strong>Success rate by difficulty:</strong></p><ul>${rows}</ul>`
-        : "";
+    metricsSummaryElement.innerHTML = `
+        <h4>Summary</h4>
+        <p><strong>Total questions answered:</strong> ${totalAnswered}</p>
+        <div class="metrics-bar-chart">
+            <div class="metrics-bar-row">
+                <span class="metrics-bar-label">overall</span>
+                <div class="metrics-bar-track"><span class="metrics-bar-fill" style="width: ${Math.min(Math.max(successRate, 0), 100)}%"></span></div>
+                <span class="metrics-bar-value">${successRate}%</span>
+            </div>
+            ${difficultyBars}
+        </div>
+    `;
+
+    if (!totalAnswered) {
+        metricsDetailsElement.innerHTML = `<h4>Details</h4><p>No answers submitted yet</p>`;
+        return;
+    }
+
+    const learningAreas = Object.keys(details || {}).sort((a, b) => a.localeCompare(b));
+    const tableRows = learningAreas
+        .map((learningArea) => {
+            const difficultyStats = details[learningArea] || {};
+            return difficultyOrder
+                .map((difficulty) => {
+                    const stats = difficultyStats[difficulty] || { attempts: 0, correct: 0, success_rate: 0 };
+                    return `<tr>
+                                <td>${escapeHtml(learningArea)}</td>
+                                <td>${escapeHtml(difficulty)}</td>
+                                <td>${stats.attempts}</td>
+                                <td>${stats.correct}</td>
+                                <td>${stats.success_rate}%</td>
+                            </tr>`;
+                })
+                .join("");
+        })
+        .join("");
+
+    metricsDetailsElement.innerHTML = `
+        <h4>Details</h4>
+        <div class="metrics-table-wrapper">
+            <table class="metrics-table">
+                <thead>
+                    <tr>
+                        <th>Learning Area</th>
+                        <th>Difficulty</th>
+                        <th>Attempts</th>
+                        <th>Correct</th>
+                        <th>Success Rate</th>
+                    </tr>
+                </thead>
+                <tbody>${tableRows}</tbody>
+            </table>
+        </div>
+    `;
+}
+
+async function fetchMetrics(forceRefresh = false) {
+    if (hasFetchedMetrics && cachedMetricsPayload && !forceRefresh) {
+        return cachedMetricsPayload;
+    }
+
+    isFetchingMetrics = true;
+    updateMetricsButtons();
+    if (metricsStatusElement) {
+        metricsStatusElement.textContent = "Loading metrics...";
+    }
+
+    try {
+        const response = await fetch("/stats/success-rate");
+        const payload = await response.json();
+        if (!response.ok) {
+            throw new Error(payload?.detail || "Unable to load metrics.");
+        }
+
+        cachedMetricsPayload = payload;
+        hasFetchedMetrics = true;
+        if (metricsStatusElement) {
+            metricsStatusElement.textContent = "";
+        }
+        return payload;
+    } finally {
+        isFetchingMetrics = false;
+        updateMetricsButtons();
+    }
+}
+
+async function toggleMetrics() {
+    const nextVisible = !isMetricsVisible;
+    setMetricsVisible(nextVisible);
+
+    if (!nextVisible) {
+        return;
+    }
+
+    try {
+        const payload = await fetchMetrics(false);
+        renderMetrics(payload);
+    } catch (error) {
+        metricsStatusElement.textContent = error instanceof Error ? error.message : String(error);
+    }
+}
+
+async function refreshMetrics() {
+    if (!isMetricsVisible) {
+        return;
+    }
+
+    try {
+        const payload = await fetchMetrics(true);
+        renderMetrics(payload);
+    } catch (error) {
+        metricsStatusElement.textContent = error instanceof Error ? error.message : String(error);
+    }
 }
 
 async function submitAnswers() {
@@ -318,7 +468,7 @@ async function submitAnswers() {
 
         renderQuestions();
         renderSubmissionSummary(payload);
-        renderSuccessRate(payload);
+        setMetricsVisible(false);
         submissionStatusElement.textContent = "Answers submitted and validated.";
     } catch (error) {
         errorElement.textContent = error instanceof Error ? error.message : String(error);
@@ -362,7 +512,6 @@ async function fetchQuestions(event) {
     resultCountElement.textContent = "";
     submissionStatusElement.textContent = "";
     submissionSummaryElement.innerHTML = "";
-    successRateElement.innerHTML = "";
     activeDifficultyFilter = "all";
     updateToggleButtons();
     updateDownloadButtonState();
@@ -417,7 +566,14 @@ if (downloadPdfButton) {
 if (submitAnswersButton) {
     submitAnswersButton.addEventListener("click", submitAnswers);
 }
+if (metricsToggleButton) {
+    metricsToggleButton.addEventListener("click", toggleMetrics);
+}
+if (metricsRefreshButton) {
+    metricsRefreshButton.addEventListener("click", refreshMetrics);
+}
 updateToggleButtons();
 updateDownloadButtonState();
 updateSubmitAnswersButtonState();
+setMetricsVisible(false);
 

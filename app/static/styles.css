@@ -189,6 +189,21 @@ button:disabled {
     color: #201810;
 }
 
+.metrics-toggle-button,
+.metrics-refresh-button {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #f6ecd1;
+    color: #3b2f17;
+}
+
+.metrics-toggle-button:hover,
+.metrics-refresh-button:hover {
+    background: #efe0b4;
+}
+
 .submit-answers-button:disabled {
     opacity: 1;
     cursor: not-allowed;
@@ -256,6 +271,10 @@ button:disabled {
 .results-list li {
     margin-bottom: 14px;
     line-height: 1.6;
+}
+
+.submission-actions {
+    margin-top: 12px;
 }
 
 .question-card {
@@ -382,6 +401,96 @@ button:disabled {
 .success-rate {
     margin-top: 12px;
     color: var(--muted);
+}
+
+.metrics-panel {
+    margin-top: 12px;
+    border: 1px solid #705836;
+    border-radius: 12px;
+    padding: 12px;
+    background: rgba(246, 236, 209, 0.08);
+}
+
+.metrics-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.metrics-panel-header h3,
+.metrics-summary h4,
+.metrics-details h4,
+.metrics-learning-area h5 {
+    margin: 0;
+}
+
+.metrics-summary,
+.metrics-details {
+    margin-top: 10px;
+    color: var(--muted);
+}
+
+.metrics-summary p {
+    margin: 6px 0;
+}
+
+.metrics-bar-chart {
+    margin-top: 8px;
+    display: grid;
+    gap: 8px;
+}
+
+.metrics-bar-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 68px;
+    align-items: center;
+    gap: 8px;
+}
+
+.metrics-bar-label {
+    text-transform: capitalize;
+}
+
+.metrics-bar-track {
+    height: 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+}
+
+.metrics-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(135deg, #d4a017, #9f7b1d);
+}
+
+.metrics-bar-value {
+    text-align: right;
+}
+
+.metrics-table-wrapper {
+    margin-top: 8px;
+    overflow-x: auto;
+}
+
+.metrics-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+
+.metrics-table th,
+.metrics-table td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 8px 6px;
+    text-align: left;
+}
+
+.metrics-table th {
+    color: var(--text);
+    font-weight: 700;
 }
 
 .success-rate ul {
