@@ -9,6 +9,7 @@ from app.config import Settings
 
 
 ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
+ALLOWED_OPTION_KEYS = {"A", "B", "C", "D"}
 
 SYSTEM_PROMPT = """
 You are a mathematics question generator for a Year 8 student in NSW, Australia.
@@ -18,8 +19,10 @@ Do not output drill-style, single-expression, or direct compute-only questions.
 Return exactly a JSON array where each item is an object with:
 - "question": non-empty string
 - "difficulty": one of "easy", "medium", or "hard"
-- if show_solution=true, include "solution_steps": non-empty array of strings
-- if show_solution=false, do not include "solution_steps"
+- "options": array of exactly 4 non-empty strings
+- "correct_option_key": exactly one of "A", "B", "C", or "D"
+- "correct_answer_text": must exactly match one option string and appear once only
+- "solution_steps": non-empty array of strings
 No markdown and no extra text.
 """.strip()
 
@@ -43,7 +46,6 @@ def _extract_text_content(content: Any) -> str:
 def _parse_questions(
     raw_text: str,
     requested_difficulty: str | None,
-    show_solution: bool,
 ) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw_text)
@@ -56,10 +58,14 @@ def _parse_questions(
     parsed: list[dict[str, Any]] = []
     for item in data:
         if not isinstance(item, dict):
-            raise ValueError("Each item must be a JSON object with question and difficulty.")
+            raise ValueError("Each item must be a JSON object with question, options, and difficulty.")
 
         question = item.get("question")
         difficulty = item.get("difficulty")
+        options = item.get("options")
+        correct_option_key = item.get("correct_option_key")
+        correct_answer_text = item.get("correct_answer_text")
+        solution_steps = item.get("solution_steps")
 
         if not isinstance(question, str) or not question.strip():
             raise ValueError("Each item must include a non-empty 'question' string.")
@@ -75,20 +81,58 @@ def _parse_questions(
             "difficulty": normalized_difficulty,
         }
 
-        if show_solution:
-            solution_steps = item.get("solution_steps")
-            if not isinstance(solution_steps, list) or not solution_steps:
-                raise ValueError("Each item must include non-empty 'solution_steps' when show_solution is true.")
+        if not isinstance(options, list) or len(options) != 4:
+            raise ValueError("Each item must include 'options' with exactly 4 entries.")
 
-            normalized_steps = [
-                step.strip()
-                for step in solution_steps
-                if isinstance(step, str) and step.strip()
-            ]
-            if len(normalized_steps) != len(solution_steps):
-                raise ValueError("'solution_steps' must contain non-empty strings only.")
+        normalized_options = [
+            option.strip()
+            for option in options
+            if isinstance(option, str) and option.strip()
+        ]
+        if len(normalized_options) != 4:
+            raise ValueError("'options' must contain 4 non-empty strings.")
 
-            parsed_item["solution_steps"] = normalized_steps
+        normalized_option_keys = [option.casefold() for option in normalized_options]
+        if len(set(normalized_option_keys)) != 4:
+            raise ValueError("'options' must be unique so there is only one valid correct answer.")
+
+        if not isinstance(correct_option_key, str):
+            raise ValueError("Each item must include 'correct_option_key' as A, B, C, or D.")
+        normalized_correct_option_key = correct_option_key.upper().strip()
+        if normalized_correct_option_key not in ALLOWED_OPTION_KEYS:
+            raise ValueError("'correct_option_key' must be one of A, B, C, or D.")
+
+        if not isinstance(correct_answer_text, str) or not correct_answer_text.strip():
+            raise ValueError("Each item must include non-empty 'correct_answer_text'.")
+        normalized_correct_answer_text = correct_answer_text.strip()
+
+        option_index_by_key = {"A": 0, "B": 1, "C": 2, "D": 3}
+        keyed_correct_option = normalized_options[option_index_by_key[normalized_correct_option_key]]
+        if keyed_correct_option.casefold() != normalized_correct_answer_text.casefold():
+            raise ValueError("'correct_option_key' must point to the same value as 'correct_answer_text'.")
+
+        correct_answer_occurrences = sum(
+            1
+            for option in normalized_options
+            if option.casefold() == normalized_correct_answer_text.casefold()
+        )
+        if correct_answer_occurrences != 1:
+            raise ValueError("'correct_answer_text' must match exactly one option.")
+
+        if not isinstance(solution_steps, list) or not solution_steps:
+            raise ValueError("Each item must include non-empty 'solution_steps'.")
+
+        normalized_steps = [
+            step.strip()
+            for step in solution_steps
+            if isinstance(step, str) and step.strip()
+        ]
+        if len(normalized_steps) != len(solution_steps):
+            raise ValueError("'solution_steps' must contain non-empty strings only.")
+
+        parsed_item["options"] = normalized_options
+        parsed_item["correct_option_key"] = normalized_correct_option_key
+        parsed_item["solution_steps"] = normalized_steps
 
         parsed.append(parsed_item)
 
@@ -99,7 +143,6 @@ def generate_questions(
     learning_area: str,
     count: int,
     difficulty: str | None,
-    show_solution: bool,
     settings: Settings,
 ) -> list[dict[str, Any]]:
     if not settings.openai_api_key:
@@ -110,18 +153,15 @@ def generate_questions(
         if difficulty
         else "Target difficulty: choose a balanced mix of easy, medium, and hard where suitable.\n"
     )
-    solution_instruction = (
-        "show_solution=true: include clear step-by-step solution_steps for each question.\n"
-        if show_solution
-        else "show_solution=false: do not include any solution, hint, or explanation fields.\n"
-    )
-
     user_prompt = (
         f"Learning area: {learning_area}\n"
         f"Number of questions: {count}\n"
         f"{difficulty_instruction}"
-        f"{solution_instruction}"
-        "Generate questions suitable for Year 8 NSW curriculum in problem-solving format only."
+        "For each question, provide exactly 4 options and include the correct option using keys A-D.\n"
+        "Include correct_answer_text and make sure it exactly matches one option only.\n"
+        "Distractors must be plausible but incorrect, and options must be unique.\n"
+        "Always include solution_steps for each question.\n"
+        "Generate multiple-choice questions suitable for Year 8 NSW curriculum in problem-solving format only."
     )
 
     verify_ssl = not settings.skip_ssl_verify
@@ -145,7 +185,6 @@ def generate_questions(
         questions = _parse_questions(
             raw_text,
             requested_difficulty=difficulty,
-            show_solution=show_solution,
         )
     finally:
         http_client.close()

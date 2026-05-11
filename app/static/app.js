@@ -8,10 +8,17 @@ const errorElement = document.getElementById("error");
 const resultsElement = document.getElementById("results");
 const resultCountElement = document.getElementById("result-count");
 const downloadPdfButton = document.getElementById("download-pdf-button");
+const submitAnswersButton = document.getElementById("submit-answers-button");
+const submissionStatusElement = document.getElementById("submission-status");
+const submissionSummaryElement = document.getElementById("submission-summary");
+const successRateElement = document.getElementById("success-rate");
 const filterButtons = Array.from(document.querySelectorAll(".toggle-button"));
 
 let allQuestions = [];
 let activeDifficultyFilter = "all";
+let selectedAnswers = {};
+let gradingResultsByQuestionId = {};
+let isSubmittingAnswers = false;
 let lastRequest = {
     learningArea: "general",
     count: 5,
@@ -43,14 +50,59 @@ function updateDownloadButtonState() {
     downloadPdfButton.disabled = getFilteredQuestions().length === 0;
 }
 
-function renderSolutionSteps(solutionSteps) {
-    if (!Array.isArray(solutionSteps) || !solutionSteps.length) {
+function updateSubmitAnswersButtonState() {
+    if (!submitAnswersButton) {
+        return;
+    }
+
+    const totalQuestions = allQuestions.length;
+    const answeredCount = allQuestions.filter((item) => Boolean(selectedAnswers[item.question_id])).length;
+    const isReadyToSubmit = totalQuestions > 0 && answeredCount === totalQuestions;
+
+    submitAnswersButton.disabled = !isReadyToSubmit || isSubmittingAnswers;
+    submitAnswersButton.textContent = totalQuestions
+        ? `Submit answers (${answeredCount}/${totalQuestions})`
+        : "Submit answers";
+}
+
+function renderOptions(options, questionId) {
+    if (!Array.isArray(options) || options.length !== 4) {
         return "";
     }
 
-    return `<ol class="solution-steps">${solutionSteps
-        .map((step) => `<li>${escapeHtml(step)}</li>`)
+    const labels = ["A", "B", "C", "D"];
+    const safeQuestionId = escapeHtml(questionId || "unknown");
+
+    return `<ol class="answer-options">${options
+        .map((optionText, index) => {
+            const optionLabel = labels[index] || "?";
+            const optionId = `option-${safeQuestionId}-${optionLabel}`;
+            const isChecked = selectedAnswers[questionId] === optionLabel ? "checked" : "";
+            return `<li class="answer-option">
+                        <input id="${optionId}" type="radio" name="answer-${safeQuestionId}" value="${optionLabel}" data-question-id="${safeQuestionId}" ${isChecked} />
+                        <label for="${optionId}"><span class="option-key">${optionLabel}.</span> ${escapeHtml(String(optionText))}</label>
+                    </li>`;
+        })
         .join("")}</ol>`;
+}
+
+function renderGradingResult(questionId) {
+    const result = gradingResultsByQuestionId[questionId];
+    if (!result) {
+        return "";
+    }
+
+    const cardClass = result.is_correct ? "is-correct" : "is-incorrect";
+    const label = result.is_correct ? "Correct" : "Incorrect";
+    const solutionSteps = Array.isArray(result.solution_steps)
+        ? result.solution_steps.map((step) => `<li>${escapeHtml(String(step))}</li>`).join("")
+        : "";
+
+    return `<section class="grading-result ${cardClass}">
+                <p class="grading-label">${label}</p>
+                <p class="grading-detail">Your answer: <strong>${escapeHtml(result.selected_option_key)}</strong> | Correct answer: <strong>${escapeHtml(result.correct_option_key)}</strong></p>
+                <ol class="solution-steps">${solutionSteps}</ol>
+            </section>`;
 }
 
 function renderQuestions() {
@@ -67,30 +119,14 @@ function renderQuestions() {
 
     resultsElement.innerHTML = questions
         .map(
-            (item, index) => {
-                const hasSolutionSteps = Array.isArray(item.solution_steps) && item.solution_steps.length;
-                const detailsId = `solution-steps-${index}`;
-
+            (item) => {
                 return `
                 <li>
                     <article class="question-card">
                         <p class="question-text">${escapeHtml(item.question)}</p>
                         <span class="question-meta">Difficulty: ${escapeHtml(item.difficulty)}</span>
-                        ${hasSolutionSteps
-                            ? `<div class="question-solutions">
-                                    <button
-                                        type="button"
-                                        class="solution-toggle-button"
-                                        data-question-index="${index}"
-                                        aria-expanded="false"
-                                        aria-controls="${detailsId}"
-                                    >
-                                        Show solution steps
-                                    </button>
-                                    <div id="${detailsId}" class="solution-steps-container" hidden></div>
-                                </div>`
-                            : ""
-                        }
+                        ${renderOptions(item.options, item.question_id)}
+                        ${renderGradingResult(item.question_id)}
                     </article>
                 </li>
             `;
@@ -101,50 +137,7 @@ function renderQuestions() {
     const suffix = activeDifficultyFilter === "all" ? "" : ` (${activeDifficultyFilter})`;
     resultCountElement.textContent = `${questions.length} question${questions.length === 1 ? "" : "s"}${suffix}`;
     updateDownloadButtonState();
-}
-
-function toggleSolutionSteps(toggleButton) {
-    const questionIndex = Number.parseInt(toggleButton.dataset.questionIndex || "", 10);
-    if (Number.isNaN(questionIndex)) {
-        return;
-    }
-
-    const detailsId = toggleButton.getAttribute("aria-controls");
-    if (!detailsId) {
-        return;
-    }
-
-    const detailsElement = document.getElementById(detailsId);
-    if (!detailsElement) {
-        return;
-    }
-
-    const isExpanded = toggleButton.getAttribute("aria-expanded") === "true";
-    if (isExpanded) {
-        toggleButton.setAttribute("aria-expanded", "false");
-        toggleButton.textContent = "Show solution steps";
-        detailsElement.hidden = true;
-        return;
-    }
-
-    if (!detailsElement.innerHTML.trim()) {
-        const questions = getFilteredQuestions();
-        const selectedQuestion = questions[questionIndex];
-        detailsElement.innerHTML = renderSolutionSteps(selectedQuestion?.solution_steps);
-    }
-
-    toggleButton.setAttribute("aria-expanded", "true");
-    toggleButton.textContent = "Hide solution steps";
-    detailsElement.hidden = false;
-}
-
-function handleSolutionToggleClick(event) {
-    const toggleButton = event.target.closest(".solution-toggle-button");
-    if (!toggleButton || !resultsElement.contains(toggleButton)) {
-        return;
-    }
-
-    toggleSolutionSteps(toggleButton);
+    updateSubmitAnswersButtonState();
 }
 
 function updateToggleButtons() {
@@ -225,6 +218,15 @@ function downloadQuestionsPdf() {
             writeLine(line, 11, false);
         });
 
+        if (Array.isArray(item.options)) {
+            ["A", "B", "C", "D"].forEach((label, optionIndex) => {
+                const optionText = item.options[optionIndex];
+                if (typeof optionText === "string") {
+                    writeLine(`${label}. ${optionText}`, 11, false);
+                }
+            });
+        }
+
         y += 8;
     });
 
@@ -235,6 +237,96 @@ function downloadQuestionsPdf() {
 
     doc.save(filename);
     statusElement.textContent = `Downloaded PDF: ${filename}`;
+}
+
+function renderSubmissionSummary(payload) {
+    const summary = payload?.summary;
+    if (!summary) {
+        submissionSummaryElement.innerHTML = "";
+        return;
+    }
+
+    submissionSummaryElement.innerHTML = `<p><strong>Score:</strong> ${summary.correct}/${summary.total} (${summary.score_percent}%)</p>`;
+}
+
+function renderSuccessRate(payload) {
+    const rates = payload?.success_rate_by_difficulty;
+    if (!rates || typeof rates !== "object") {
+        successRateElement.innerHTML = "";
+        return;
+    }
+
+    const order = ["easy", "medium", "hard"];
+    const rows = order
+        .map((difficulty) => {
+            const entry = rates[difficulty];
+            if (!entry) {
+                return "";
+            }
+            return `<li><strong>${escapeHtml(difficulty)}</strong>: ${entry.correct}/${entry.attempts} (${entry.success_rate}%)</li>`;
+        })
+        .join("");
+
+    successRateElement.innerHTML = rows
+        ? `<p><strong>Success rate by difficulty:</strong></p><ul>${rows}</ul>`
+        : "";
+}
+
+async function submitAnswers() {
+    errorElement.textContent = "";
+    submissionStatusElement.textContent = "";
+
+    if (!allQuestions.length) {
+        errorElement.textContent = "Generate questions first.";
+        return;
+    }
+
+    const unanswered = allQuestions.filter((item) => !selectedAnswers[item.question_id]);
+    if (unanswered.length) {
+        errorElement.textContent = `Please answer all questions before submitting. Missing: ${unanswered.length}.`;
+        return;
+    }
+
+    const answers = allQuestions.map((item) => ({
+        question_id: item.question_id,
+        selected_option_key: selectedAnswers[item.question_id]
+    }));
+
+    isSubmittingAnswers = true;
+    updateSubmitAnswersButtonState();
+    submissionStatusElement.textContent = "Submitting answers...";
+
+    try {
+        const response = await fetch("/answers", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ answers })
+        });
+        const payload = await response.json();
+
+        if (!response.ok) {
+            const detail = payload?.detail ?? "Unable to submit answers.";
+            errorElement.textContent = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
+            submissionStatusElement.textContent = "";
+            return;
+        }
+
+        gradingResultsByQuestionId = {};
+        (payload.results || []).forEach((resultItem) => {
+            gradingResultsByQuestionId[resultItem.question_id] = resultItem;
+        });
+
+        renderQuestions();
+        renderSubmissionSummary(payload);
+        renderSuccessRate(payload);
+        submissionStatusElement.textContent = "Answers submitted and validated.";
+    } catch (error) {
+        errorElement.textContent = error instanceof Error ? error.message : String(error);
+        submissionStatusElement.textContent = "";
+    } finally {
+        isSubmittingAnswers = false;
+        updateSubmitAnswersButtonState();
+    }
 }
 
 async function fetchQuestions(event) {
@@ -264,11 +356,17 @@ async function fetchQuestions(event) {
     statusElement.textContent = "Generating questions...";
     errorElement.textContent = "";
     allQuestions = [];
+    selectedAnswers = {};
+    gradingResultsByQuestionId = {};
     resultsElement.innerHTML = "";
     resultCountElement.textContent = "";
+    submissionStatusElement.textContent = "";
+    submissionSummaryElement.innerHTML = "";
+    successRateElement.innerHTML = "";
     activeDifficultyFilter = "all";
     updateToggleButtons();
     updateDownloadButtonState();
+    updateSubmitAnswersButtonState();
 
     try {
         const response = await fetch(`/questions?${params.toString()}`);
@@ -294,11 +392,32 @@ async function fetchQuestions(event) {
 }
 
 form.addEventListener("submit", fetchQuestions);
+resultsElement.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || target.type !== "radio") {
+        return;
+    }
+
+    const questionId = target.dataset.questionId;
+    if (!questionId) {
+        return;
+    }
+
+    selectedAnswers[questionId] = target.value;
+    updateSubmitAnswersButtonState();
+    if (gradingResultsByQuestionId[questionId]) {
+        delete gradingResultsByQuestionId[questionId];
+        renderQuestions();
+    }
+});
 filterButtons.forEach((button) => button.addEventListener("click", handleFilterClick));
-resultsElement.addEventListener("click", handleSolutionToggleClick);
 if (downloadPdfButton) {
     downloadPdfButton.addEventListener("click", downloadQuestionsPdf);
 }
+if (submitAnswersButton) {
+    submitAnswersButton.addEventListener("click", submitAnswers);
+}
 updateToggleButtons();
 updateDownloadButtonState();
+updateSubmitAnswersButtonState();
 

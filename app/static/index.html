@@ -13,7 +13,7 @@
             <h1>Maths Question Generator - Hogwarts Edition</h1>
             <p class="subtitle">
                 Pick a maths learning area, choose your challenge, and summon curriculum-aligned
-                problem-solving questions with a magical classroom style.
+                multiple-choice problem-solving questions with a magical classroom style.
             </p>
         </section>
 
@@ -68,6 +68,9 @@
                     <button id="download-pdf-button" type="button" class="download-button" disabled>
                         Download PDF
                     </button>
+                    <button id="submit-answers-button" type="button" class="submit-answers-button" disabled>
+                        Submit answers
+                    </button>
                     <fieldset class="difficulty-toggle">
                         <legend class="visually-hidden">Filter questions by difficulty</legend>
                         <button type="button" class="toggle-button is-active" data-filter="all">All</button>
@@ -79,6 +82,9 @@
                 </div>
             </div>
             <ol id="results" class="results-list"></ol>
+            <p id="submission-status" class="status" aria-live="polite"></p>
+            <div id="submission-summary" class="submission-summary"></div>
+            <div id="success-rate" class="success-rate"></div>
         </section>
     </main>
 

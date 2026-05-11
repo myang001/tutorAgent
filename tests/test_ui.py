@@ -12,6 +12,7 @@ def test_root_serves_ui_page():
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     assert "Maths Question Generator" in response.text
+    assert "multiple-choice" in response.text
     assert "learning-area" in response.text
     assert "difficulty" in response.text
     assert 'data-filter="all"' in response.text
@@ -19,6 +20,9 @@ def test_root_serves_ui_page():
     assert 'data-filter="medium"' in response.text
     assert 'data-filter="hard"' in response.text
     assert 'id="download-pdf-button"' in response.text
+    assert 'id="submit-answers-button"' in response.text
+    assert 'id="submission-summary"' in response.text
+    assert 'id="success-rate"' in response.text
     assert "jspdf.umd.min.js" in response.text
 
 
@@ -29,15 +33,16 @@ def test_static_assets_are_available():
     assert css_response.status_code == 200
     assert ".difficulty-toggle" in css_response.text
     assert ".download-button" in css_response.text
-    assert ".solution-toggle-button" in css_response.text
-    assert ".solution-steps-container[hidden]" in css_response.text
-    assert ".solution-steps" in css_response.text
+    assert ".submit-answers-button" in css_response.text
+    assert ".answer-options" in css_response.text
+    assert ".answer-option" in css_response.text
+    assert ".grading-result" in css_response.text
     assert js_response.status_code == 200
     assert "handleFilterClick" in js_response.text
-    assert "handleSolutionToggleClick" in js_response.text
     assert "activeDifficultyFilter" in js_response.text
     assert "downloadQuestionsPdf" in js_response.text
+    assert "renderOptions" in js_response.text
+    assert "submitAnswers" in js_response.text
+    assert "renderSuccessRate" in js_response.text
     assert "solution_steps" in js_response.text
-    assert "aria-expanded" in js_response.text
-    assert "Solution steps:" not in js_response.text
 

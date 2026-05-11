@@ -12,12 +12,18 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 - GET API endpoint: `/questions`
 - Browser UI at `/` for selecting learning area, question count, and difficulty
 - Browser UI includes difficulty toggle buttons to filter returned questions by response difficulty
-- Browser UI includes `Download PDF` to export the currently visible questions (questions only, no solution steps)
-- Browser UI includes a per-question solution-step toggle (collapsed by default)
+- Browser UI includes `Download PDF` to export the currently visible MCQ questions and options
+- Browser UI includes `Submit answers` to validate answers server-side and show score + per-question feedback
 - Returns `list[object]` where each item has:
+  - `question_id` (string)
   - `question` (string)
   - `difficulty` (`easy` | `medium` | `hard`)
-  - `solution_steps` (`list[string]`, included by default)
+  - `options` (`list[string]`, always exactly 4 options)
+- Server-only fields are generated and stored in-memory per `question_id`:
+  - `correct_option_key` (`A` | `B` | `C` | `D`)
+  - `solution_steps` (`list[string]`, always generated)
+- POST API endpoint: `/answers` to submit selected options and receive marking results
+- GET API endpoint: `/stats/success-rate` to view aggregate success rate by difficulty
 - Optional query parameter:
   - `difficulty` -> `easy`, `medium`, or `hard`
 - Defaults:
@@ -81,15 +87,8 @@ Use the form to:
 - choose between 1 and 10 questions
 - optionally set difficulty to `easy`, `medium`, or `hard`
 - use the `All / Easy / Medium / Hard` toggle buttons to filter the questions already returned on screen
-- click `Download PDF` to export the currently visible (filtered) question statements with metadata
-
-Solution-step behavior is controlled by API defaults:
-
-Environment-driven default:
-
-- set `DEFAULT_SHOW_SOLUTION=true` or `DEFAULT_SHOW_SOLUTION=false` in `.env`
-- the API always uses `DEFAULT_SHOW_SOLUTION` to decide whether `solution_steps` are included
-- the UI provides `Show solution steps` toggles only when `solution_steps` are present
+- click `Download PDF` to export the currently visible (filtered) question statements, including options
+- answer each question and click `Submit answers` to view score, correctness, and server-tracked success rates
 
 Health check:
 
@@ -115,18 +114,32 @@ Questions with explicit difficulty:
 Invoke-RestMethod -Method Get "http://127.0.0.1:8000/questions?learning_area=ratio&difficulty=hard&count=5"
 ```
 
+Submit answers for server-side validation:
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/answers" -ContentType "application/json" -Body '{"answers":[{"question_id":"abc123","selected_option_key":"B"}]}'
+```
+
+Get success rates by difficulty:
+
+```powershell
+Invoke-RestMethod -Method Get "http://127.0.0.1:8000/stats/success-rate"
+```
+
 
 Example response shape:
 
 ```json
 [
   {
+    "question_id": "a2d0c59b9af74de1b4572f30d7940e77",
     "question": "A school canteen sells meal deals...",
     "difficulty": "medium",
-    "solution_steps": [
-      "Define variables for each meal deal component.",
-      "Set up an equation using the given prices.",
-      "Solve the equation and check the result in context."
+    "options": [
+      "$6.20",
+      "$6.80",
+      "$7.40",
+      "$8.00"
     ]
   }
 ]
