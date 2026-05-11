@@ -1,17 +1,17 @@
 :root {
     color-scheme: light;
-    --bg: #f9f7ff;
-    --panel: #ffffff;
-    --text: #334155;
-    --muted: #64748b;
-    --border: #e9defd;
-    --accent: #a78bfa;
-    --accent-dark: #8b5cf6;
-    --accent-soft: #f4edff;
-    --hero-start: #f6c1ff;
-    --hero-end: #c7d2fe;
+    --bg: #0e1328;
+    --panel: #1c1430;
+    --text: #f8f1d7;
+    --muted: #d8ccaa;
+    --border: #4c3b2f;
+    --accent: #d4a017;
+    --accent-dark: #b8860b;
+    --accent-soft: #2a1f3f;
+    --hero-start: #2f1b52;
+    --hero-end: #1a2a5b;
     --error: #b91c1c;
-    --shadow: 0 14px 34px rgba(167, 139, 250, 0.18);
+    --shadow: 0 16px 34px rgba(4, 3, 10, 0.45);
 }
 
 * {
@@ -20,12 +20,12 @@
 
 body {
     margin: 0;
-    font-family: "Segoe UI", "Inter", "Trebuchet MS", Arial, sans-serif;
+    font-family: "Georgia", "Garamond", "Times New Roman", serif;
     background:
-        radial-gradient(circle at 8% 5%, #fce7f3 0%, transparent 35%),
-        radial-gradient(circle at 92% 15%, #dbeafe 0%, transparent 35%),
-        radial-gradient(circle at 48% 0%, #ede9fe 0%, transparent 38%),
-        linear-gradient(180deg, #fcfbff 0%, var(--bg) 100%);
+        radial-gradient(circle at 12% 10%, rgba(212, 160, 23, 0.18) 0%, transparent 30%),
+        radial-gradient(circle at 90% 15%, rgba(79, 70, 229, 0.26) 0%, transparent 36%),
+        radial-gradient(circle at 50% 0%, rgba(151, 122, 52, 0.2) 0%, transparent 40%),
+        linear-gradient(180deg, #080b17 0%, var(--bg) 100%);
     color: var(--text);
 }
 
@@ -46,8 +46,8 @@ body {
 
 .hero {
     background: linear-gradient(135deg, var(--hero-start), var(--hero-end));
-    color: #3f3cbb;
-    border: none;
+    color: #f5e9be;
+    border: 1px solid #71562b;
 }
 
 .eyebrow {
@@ -55,7 +55,7 @@ body {
     text-transform: uppercase;
     letter-spacing: 0.08em;
     font-size: 0.78rem;
-    color: #7c3aed;
+    color: #f0c75e;
     font-weight: 700;
 }
 
@@ -66,7 +66,7 @@ h2 {
 
 .subtitle {
     margin-bottom: 0;
-    color: #5b5f97;
+    color: #e8dcb5;
     line-height: 1.6;
 }
 
@@ -82,6 +82,7 @@ h2 {
     flex-direction: column;
     gap: 8px;
     font-weight: 600;
+    color: #f3e8c8;
 }
 
 .field span {
@@ -101,15 +102,15 @@ input {
     padding: 12px 14px;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: #fff;
-    color: var(--text);
+    background: #f6ecd1;
+    color: #2a2216;
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 select:focus,
 input:focus,
 button:focus {
-    outline: 3px solid rgba(167, 139, 250, 0.35);
+    outline: 3px solid rgba(212, 160, 23, 0.4);
     outline-offset: 1px;
 }
 
@@ -122,8 +123,8 @@ button {
     border: none;
     border-radius: 14px;
     padding: 12px 18px;
-    background: linear-gradient(135deg, #c4b5fd, #93c5fd);
-    color: #fff;
+    background: linear-gradient(135deg, #c79a1b, #8c6a13);
+    color: #201810;
     font-weight: 700;
     cursor: pointer;
     min-width: 180px;
@@ -132,7 +133,7 @@ button {
 
 button:hover {
     transform: translateY(-1px);
-    box-shadow: 0 8px 18px rgba(167, 139, 250, 0.24);
+    box-shadow: 0 9px 18px rgba(0, 0, 0, 0.4);
 }
 
 button:disabled {
@@ -175,12 +176,12 @@ button:disabled {
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: #fff;
-    color: #6d28d9;
+    background: #f6ecd1;
+    color: #3b2f17;
 }
 
 .download-button:hover {
-    background: #f5efff;
+    background: #efe0b4;
 }
 
 .download-button:disabled {
@@ -212,18 +213,18 @@ button:disabled {
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: #fff;
-    color: #5b21b6;
+    background: #f6ecd1;
+    color: #3b2f17;
     font-weight: 700;
 }
 
 .toggle-button:hover {
-    background: #f5efff;
+    background: #efe0b4;
 }
 
 .toggle-button.is-active {
-    background: linear-gradient(135deg, #a78bfa, #93c5fd);
-    color: #fff;
+    background: linear-gradient(135deg, #d4a017, #9f7b1d);
+    color: #201810;
     border-color: transparent;
 }
 
@@ -243,8 +244,8 @@ button:disabled {
 }
 
 .question-card {
-    background: linear-gradient(165deg, #ffffff, #faf5ff);
-    border: 1px solid #ecdfff;
+    background: linear-gradient(165deg, #2a1e40, #1f1734);
+    border: 1px solid #6a5431;
     border-radius: 16px;
     padding: 16px 18px;
     transition: transform 0.2s ease, box-shadow 0.2s ease;
@@ -252,7 +253,7 @@ button:disabled {
 
 .question-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 8px 20px rgba(167, 139, 250, 0.16);
+    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.45);
 }
 
 .question-text {
@@ -264,8 +265,8 @@ button:disabled {
     align-items: center;
     gap: 8px;
     font-size: 0.9rem;
-    color: #6d28d9;
-    background: #f3e8ff;
+    color: #241908;
+    background: #d8b159;
     border-radius: 999px;
     padding: 6px 10px;
     font-weight: 700;
@@ -280,19 +281,19 @@ button:disabled {
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: #fff;
-    color: #6d28d9;
+    background: #f6ecd1;
+    color: #3b2f17;
     font-weight: 700;
 }
 
 .solution-toggle-button:hover {
-    background: #f5efff;
+    background: #efe0b4;
 }
 
 .solution-toggle-button[aria-expanded="true"] {
-    background: linear-gradient(135deg, #a78bfa, #93c5fd);
+    background: linear-gradient(135deg, #d4a017, #9f7b1d);
     border-color: transparent;
-    color: #fff;
+    color: #201810;
 }
 
 .solution-steps-container[hidden] {
@@ -304,7 +305,7 @@ button:disabled {
     padding-left: 20px;
     color: var(--text);
     background: var(--accent-soft);
-    border: 1px solid #e9d5ff;
+    border: 1px solid #705836;
     border-radius: 12px;
     padding-top: 10px;
     padding-bottom: 10px;

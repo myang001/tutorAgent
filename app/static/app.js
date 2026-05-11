@@ -206,7 +206,7 @@ function downloadQuestionsPdf() {
         y += lineHeight;
     }
 
-    writeLine("NSW Year 8 Maths Question Set", 16, true);
+    writeLine("Hogwarts Edition: Year 8 Maths Question Set", 16, true);
     y += 2;
 
     writeLine(`Generated: ${new Date().toLocaleString()}`);
