@@ -65,6 +65,25 @@ def test_parse_questions_corrects_mismatched_key_and_answer_text() -> None:
     assert parsed[0]["correct_answer_text"] == "14"
 
 
+def test_parse_questions_derives_key_when_correct_option_key_missing() -> None:
+    raw_text = """
+    [
+      {
+        "question": "Q1",
+        "difficulty": "medium",
+        "options": ["8", "10", "12", "14"],
+        "correct_answer_text": "12",
+        "solution_steps": ["Step 1"]
+      }
+    ]
+    """.strip()
+
+    parsed = _parse_questions(raw_text, requested_difficulty=None)
+
+    assert len(parsed) == 1
+    assert parsed[0]["correct_option_key"] == "C"
+
+
 def test_generate_questions_uses_judge_model_and_retries(monkeypatch) -> None:
     calls: dict[str, int] = {"generator": 0, "judge": 0}
     used_models: list[str] = []
@@ -128,6 +147,7 @@ def test_generate_questions_uses_judge_model_and_retries(monkeypatch) -> None:
             return FakeResponse('{"is_valid": true, "reason": "ok"}')
 
     monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
 
     settings = Settings(
         OPENAI_API_KEY="test-key",
@@ -181,6 +201,7 @@ def test_generate_questions_fails_after_retry_limit(monkeypatch) -> None:
             return FakeResponse('{"is_valid": false, "reason": "still wrong"}')
 
     monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
 
     settings = Settings(
         OPENAI_API_KEY="test-key",
@@ -198,4 +219,79 @@ def test_generate_questions_fails_after_retry_limit(monkeypatch) -> None:
 
     # Initial generation + two retries.
     assert calls["generator"] == 3
+
+
+def test_generate_questions_retries_when_candidate_is_too_similar(monkeypatch) -> None:
+    calls: dict[str, int] = {"generator": 0}
+
+    class FakeResponse:
+        def __init__(self, content: str):
+            self.content = content
+
+    class FakeChatOpenAI:
+        def __init__(self, *, model: str, **_: object) -> None:
+            self.model = model
+
+        def invoke(self, _messages: list[object]) -> FakeResponse:
+            if self.model == "gen-model":
+                calls["generator"] += 1
+                if calls["generator"] == 1:
+                    return FakeResponse(
+                        """
+                        [
+                          {
+                            "question": "Find the total cost for 3 notebooks at $4 each plus a $2 pen.",
+                            "difficulty": "medium",
+                            "options": ["$12", "$14", "$15", "$16"],
+                            "correct_option_key": "B",
+                            "correct_answer_text": "$14",
+                            "solution_steps": ["3 x 4 = 12", "12 + 2 = 14"]
+                          }
+                        ]
+                        """.strip()
+                    )
+                return FakeResponse(
+                    """
+                    [
+                      {
+                        "question": "A cinema sells 5 tickets at $7 each and one drink for $4. What is the total?",
+                        "difficulty": "medium",
+                        "options": ["$35", "$37", "$39", "$40"],
+                        "correct_option_key": "B",
+                        "correct_answer_text": "$39",
+                        "solution_steps": ["5 x 7 = 35", "35 + 4 = 39"]
+                      }
+                    ]
+                    """.strip()
+                )
+
+            return FakeResponse('{"is_valid": true, "reason": "ok"}')
+
+    monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr(
+        "app.agent.get_recent_question_signatures",
+        lambda **_: [
+            {
+                "question": "Find the total cost for 4 notebooks at $4 each plus a $2 pen.",
+                "question_md5": "ignore",
+            }
+        ],
+    )
+
+    settings = Settings(
+        OPENAI_API_KEY="test-key",
+        OPENAI_MODEL="gen-model",
+        OPENAI_JUDGE_MODEL="judge-model",
+    )
+    questions = generate_questions(
+        learning_area="number and algebra",
+        count=1,
+        difficulty="medium",
+        settings=settings,
+    )
+
+    assert len(questions) == 1
+    assert "cinema" in questions[0]["question"].lower()
+    assert calls["generator"] == 2
+
 

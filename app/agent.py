@@ -1,18 +1,23 @@
 import json
+import logging
+import re
+from difflib import SequenceMatcher
 from typing import Any, cast
 
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+from app.storage import get_recent_question_signatures, question_md5
+
 from app.config import Settings
-import logging
 
 logger = logging.getLogger(__name__)
 
 
 ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
-ALLOWED_OPTION_KEYS = {"A", "B", "C", "D"}
 MAX_RETRIES_PER_QUESTION = 2
+SIMILARITY_THRESHOLD = 0.88
+HISTORICAL_LOOKBACK_LIMIT = 500
 
 SYSTEM_PROMPT = """
 You are a mathematics teacher for a Year 8 student in NSW, Australia.
@@ -23,7 +28,7 @@ For each generated question, silently do this workflow before writing JSON:
 1) Must solve the question step by step and compute the final correct answer.
 2) Must treat that computed correct answer as internal variable X
 3) Must create another three plausible distractors from common mistakes (such as sign errors) and make sure they are not identical to X or each other after trimming whitespace and ignoring case.
-4) Shuffle the four options in the final output, and set correct_option_key to the shuffled location of variable X in the options list of "A", "B", "C", or "D".
+4) Shuffle the four options in the final output.
 5) Must set correct_answer_text to the value of variable X.
 
 Always include solution_steps for each question, showing the reasoning and calculations that lead to the correct answer.
@@ -31,7 +36,6 @@ Return exactly a JSON array where each item is an object with:
 - "question": non-empty string
 - "difficulty": one of "easy", "medium", or "hard"
 - "options": array of exactly 4 non-empty strings
-- "correct_option_key": exactly one of "A", "B", "C", or "D"
 - "correct_answer_text": must exactly match one option string and appear once only
 - "solution_steps": non-empty array of strings
 No markdown and no extra text.
@@ -84,7 +88,6 @@ def _parse_questions(
         question = item.get("question")
         difficulty = item.get("difficulty")
         options = item.get("options")
-        correct_option_key = item.get("correct_option_key")
         correct_answer_text = item.get("correct_answer_text")
         solution_steps = item.get("solution_steps")
 
@@ -117,10 +120,6 @@ def _parse_questions(
         if len(set(normalized_option_keys)) != 4:
             raise ValueError("'options' must be unique so there is only one valid correct answer.")
 
-        if not isinstance(correct_option_key, str):
-            raise ValueError("Each item must include 'correct_option_key' as A, B, C, or D.")
-        if correct_option_key.upper().strip() not in ALLOWED_OPTION_KEYS:
-            raise ValueError("'correct_option_key' must be one of A, B, C, or D.")
 
         if not isinstance(correct_answer_text, str) or not correct_answer_text.strip():
             raise ValueError("Each item must include non-empty 'correct_answer_text'.")
@@ -175,6 +174,47 @@ def _build_user_prompt(learning_area: str, count: int, difficulty: str | None) -
         f"{difficulty_instruction}"
         "Generate multiple-choice questions suitable for Year 8 NSW curriculum in problem-solving format only."
     )
+
+
+def _normalize_question_text(text: str, abstract_numbers: bool) -> str:
+    normalized = text.lower().strip()
+    if abstract_numbers:
+        normalized = re.sub(r"\d+(?:\.\d+)?", " <n> ", normalized)
+    normalized = re.sub(r"[^a-z0-9\s<>]", " ", normalized)
+    return " ".join(normalized.split())
+
+
+def _find_similarity_conflict(
+    question_text: str,
+    historical_texts: list[str],
+    historical_md5s: set[str],
+) -> str | None:
+    if question_md5(question_text) in historical_md5s:
+        return "duplicate question stem"
+
+    candidate = _normalize_question_text(question_text, abstract_numbers=False)
+    candidate_template = _normalize_question_text(question_text, abstract_numbers=True)
+    if not candidate:
+        return "question text became empty after normalization"
+
+    for existing in historical_texts:
+        existing_raw = existing.strip()
+        if not existing_raw:
+            continue
+
+        normalized_existing = _normalize_question_text(existing_raw, abstract_numbers=False)
+        normalized_existing_template = _normalize_question_text(existing_raw, abstract_numbers=True)
+
+        if candidate_template == normalized_existing_template:
+            return "same template as an existing question"
+
+        score_raw = SequenceMatcher(None, candidate, normalized_existing).ratio()
+        score_template = SequenceMatcher(None, candidate_template, normalized_existing_template).ratio()
+        score = max(score_raw, score_template)
+        if score >= SIMILARITY_THRESHOLD:
+            return f"too similar to existing question (similarity={score:.2f})"
+
+    return None
 
 
 def _request_questions(
@@ -266,6 +306,15 @@ def generate_questions(
             difficulty=difficulty,
         )
 
+        historical_signatures = get_recent_question_signatures(
+            db_path=settings.sqlite_path,
+            learning_area=learning_area,
+            difficulty=difficulty,
+            limit=HISTORICAL_LOOKBACK_LIMIT,
+        )
+        historical_texts = [item["question"] for item in historical_signatures]
+        historical_md5s = {item["question_md5"] for item in historical_signatures}
+
         questions: list[dict[str, Any]] = []
         for index in range(count):
             candidate = (
@@ -282,7 +331,7 @@ def generate_questions(
             while True:
                 is_valid, reason = _judge_question(llm_judge=llm_judge, question=candidate)
                 logger.info(
-                    "Judge result \- index=%s retries=%s is_valid=%s reason=%s",
+                    "Judge result - index=%s retries=%s is_valid=%s reason=%s",
                     index,
                     retries,
                     is_valid,
@@ -290,12 +339,29 @@ def generate_questions(
                 )
 
                 if is_valid:
-                    questions.append(candidate)
-                    break
+                    similarity_reason = _find_similarity_conflict(
+                        question_text=str(candidate.get("question", "")),
+                        historical_texts=historical_texts,
+                        historical_md5s=historical_md5s,
+                    )
+                    if not similarity_reason:
+                        questions.append(candidate)
+                        accepted_question_text = str(candidate.get("question", ""))
+                        historical_texts.append(accepted_question_text)
+                        historical_md5s.add(question_md5(accepted_question_text))
+                        break
+
+                    logger.info(
+                        "Novelty rejection - index=%s retries=%s reason=%s",
+                        index,
+                        retries,
+                        similarity_reason,
+                    )
+                    reason = similarity_reason
 
                 if retries >= MAX_RETRIES_PER_QUESTION:
                     raise ValueError(
-                        "LLM judge rejected question after retries "
+                        "Question rejected after retries "
                         f"(index={index}, retries={MAX_RETRIES_PER_QUESTION}, reason={reason})."
                     )
 
