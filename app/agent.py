@@ -2,11 +2,15 @@ import json
 import logging
 import re
 from difflib import SequenceMatcher
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
+from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from app.storage import get_recent_question_signatures, question_md5
 
 from app.config import Settings
@@ -18,6 +22,15 @@ ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
 MAX_RETRIES_PER_QUESTION = 2
 SIMILARITY_THRESHOLD = 0.88
 HISTORICAL_LOOKBACK_LIMIT = 500
+TOOL_HISTORY_LOOKBACK_LIMIT = 80
+
+
+class GeneratedQuestionSchema(BaseModel):
+    question: str
+    difficulty: Literal["easy", "medium", "hard"]
+    options: list[str] = Field(min_length=4, max_length=4)
+    correct_answer_text: str
+    solution_steps: list[str] = Field(min_length=1)
 
 SYSTEM_PROMPT = """
 You are a mathematics teacher for a Year 8 student in NSW, Australia.
@@ -30,6 +43,8 @@ For each generated question, silently do this workflow before writing JSON:
 3) Must create another three plausible distractors from common mistakes (such as sign errors) and make sure they are not identical to X or each other after trimming whitespace and ignoring case.
 4) Shuffle the four options in the final output.
 5) Must set correct_answer_text to the value of variable X.
+
+Before writing the final JSON, call the tool `question_history_lookup` once to inspect recent question history and avoid duplicates/near-duplicates.
 
 Always include solution_steps for each question, showing the reasoning and calculations that lead to the correct answer.
 Return exactly a JSON array where each item is an object with:
@@ -80,16 +95,18 @@ def _parse_questions(
     if not isinstance(data, list) or not data:
         raise ValueError("LLM response is not a non-empty JSON array.")
 
-    parsed: list[dict[str, Any]] = []
-    for item in data:
-        if not isinstance(item, dict):
-            raise ValueError("Each item must be a JSON object with question, options, and difficulty.")
+    try:
+        schema_validated_items = TypeAdapter(list[GeneratedQuestionSchema]).validate_python(data)
+    except ValidationError as exc:
+        raise ValueError(f"LLM response failed schema validation: {exc}") from exc
 
-        question = item.get("question")
-        difficulty = item.get("difficulty")
-        options = item.get("options")
-        correct_answer_text = item.get("correct_answer_text")
-        solution_steps = item.get("solution_steps")
+    parsed: list[dict[str, Any]] = []
+    for item in schema_validated_items:
+        question = item.question
+        difficulty = item.difficulty
+        options = item.options
+        correct_answer_text = item.correct_answer_text
+        solution_steps = item.solution_steps
 
         if not isinstance(question, str) or not question.strip():
             raise ValueError("Each item must include a non-empty 'question' string.")
@@ -219,17 +236,64 @@ def _find_similarity_conflict(
 
 def _request_questions(
     llm: ChatOpenAI,
+    db_path: str,
     learning_area: str,
     count: int,
     difficulty: str | None,
 ) -> list[dict[str, Any]]:
+    @tool("question_history_lookup")
+    def question_history_lookup(query: str = "") -> str:
+        """Return recent question history for duplicate checks."""
+        logger.info("tool question_history_lookup is invoked")
+        signatures = get_recent_question_signatures(
+            db_path=db_path,
+            learning_area=learning_area,
+            difficulty=difficulty,
+            limit=TOOL_HISTORY_LOOKBACK_LIMIT,
+        )
+        payload = {
+            "query": query,
+            "recent_questions": signatures,
+        }
+        return json.dumps(payload, ensure_ascii=True)
+
+    llm_with_tools = llm.bind_tools([question_history_lookup])
     user_prompt = _build_user_prompt(learning_area=learning_area, count=count, difficulty=difficulty)
-    response = llm.invoke(
-        [
-            SystemMessage(content=SYSTEM_PROMPT),
-            HumanMessage(content=user_prompt),
-        ]
+    request_chain = (
+        ChatPromptTemplate.from_messages(
+            [
+                ("system", SYSTEM_PROMPT),
+                ("human", "{user_prompt}"),
+            ]
+        )
+        | RunnableLambda(lambda prompt_value: llm_with_tools.invoke(prompt_value.to_messages()))
     )
+
+    response = request_chain.invoke({"user_prompt": user_prompt})
+    messages: list[Any] = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=user_prompt),
+    ]
+    messages.append(response)
+
+    tool_calls = getattr(response, "tool_calls", []) or []
+    for call in tool_calls:
+        if call.get("name") != "question_history_lookup":
+            continue
+        tool_args = call.get("args")
+        tool_result = question_history_lookup.invoke(tool_args if isinstance(tool_args, dict) else {})
+        messages.append(
+            ToolMessage(
+                content=tool_result,
+                tool_call_id=str(call.get("id", "")),
+                name="question_history_lookup",
+            )
+        )
+
+    if tool_calls:
+        follow_up_chain = RunnableLambda(lambda payload: llm_with_tools.invoke(payload["messages"]))
+        response = follow_up_chain.invoke({"messages": messages})
+
     raw_text = _extract_text_content(response.content)
     return _parse_questions(
         raw_text,
@@ -301,6 +365,7 @@ def generate_questions(
 
         generated_batch = _request_questions(
             llm=llm,
+            db_path=settings.sqlite_path,
             learning_area=learning_area,
             count=count,
             difficulty=difficulty,
@@ -322,6 +387,7 @@ def generate_questions(
                 if index < len(generated_batch)
                 else _request_questions(
                     llm=llm,
+                    db_path=settings.sqlite_path,
                     learning_area=learning_area,
                     count=1,
                     difficulty=difficulty,
@@ -368,6 +434,7 @@ def generate_questions(
                 retries += 1
                 candidate = _request_questions(
                     llm=llm,
+                    db_path=settings.sqlite_path,
                     learning_area=learning_area,
                     count=1,
                     difficulty=difficulty,
