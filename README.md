@@ -19,7 +19,8 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
   - `question` (string)
   - `difficulty` (`easy` | `medium` | `hard`)
   - `options` (`list[string]`, always exactly 4 options)
-- Server-only fields are generated and stored in-memory per `question_id`:
+  - `correct_answer_text` (`string`, temporarily exposed for debugging)
+- Server-only fields are generated and stored in SQLite per `question_id`:
   - `correct_option_key` (`A` | `B` | `C` | `D`)
   - `solution_steps` (`list[string]`, always generated)
 - POST API endpoint: `/answers` to submit selected options and receive marking results
@@ -41,6 +42,7 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 - `app/static/styles.css`: UI styles
 - `app/static/app.js`: browser-side API integration
 - `app/config.py`: environment-backed settings
+- `app/storage.py`: SQLite schema and data access helpers
 - `tests/test_questions_api.py`: API behavior tests
 - `tests/test_ui.py`: UI route and static asset tests
 - `scripts/run_local.py`: tiny local runner
@@ -59,6 +61,9 @@ Set your key in `.env`:
 
 ```text
 OPENAI_API_KEY=your_real_key_here
+OPENAI_MODEL=gpt-4.1
+OPENAI_JUDGE_MODEL=gpt-4.1
+SQLITE_PATH=data/tutor_agent.sqlite3
 ```
 
 ## Run
@@ -94,6 +99,18 @@ Health check:
 
 ```powershell
 Invoke-RestMethod -Method Get "http://127.0.0.1:8000/health"
+```
+
+Example health response:
+
+```json
+{
+  "status": "ok",
+  "db": {
+    "path": "data/tutor_agent.sqlite3",
+    "initialized": true
+  }
+}
 ```
 
 Questions with defaults (`learning_area=general`, `count=5`, mixed difficulty):

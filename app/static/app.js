@@ -4,6 +4,7 @@ const countInput = document.getElementById("count");
 const difficultyInput = document.getElementById("difficulty");
 const submitButton = document.getElementById("submit-button");
 const statusElement = document.getElementById("status");
+const questionsLoadingElement = document.getElementById("questions-loading");
 const errorElement = document.getElementById("error");
 const resultsElement = document.getElementById("results");
 const resultCountElement = document.getElementById("result-count");
@@ -24,15 +25,23 @@ let activeDifficultyFilter = "all";
 let selectedAnswers = {};
 let gradingResultsByQuestionId = {};
 let isSubmittingAnswers = false;
+let hasSubmittedAnswers = false;
 let isMetricsVisible = false;
 let isFetchingMetrics = false;
 let hasFetchedMetrics = false;
 let cachedMetricsPayload = null;
+const MIN_LOADING_VISIBILITY_MS = 250;
 let lastRequest = {
     learningArea: "general",
     count: 5,
     difficulty: "any"
 };
+
+function waitForNextPaint() {
+    return new Promise((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+    });
+}
 
 function escapeHtml(value) {
     return value
@@ -68,7 +77,12 @@ function updateSubmitAnswersButtonState() {
     const answeredCount = allQuestions.filter((item) => Boolean(selectedAnswers[item.question_id])).length;
     const isReadyToSubmit = totalQuestions > 0 && answeredCount === totalQuestions;
 
-    submitAnswersButton.disabled = !isReadyToSubmit || isSubmittingAnswers;
+    submitAnswersButton.disabled = !isReadyToSubmit || isSubmittingAnswers || hasSubmittedAnswers;
+    if (hasSubmittedAnswers) {
+        submitAnswersButton.textContent = "Answers submitted";
+        return;
+    }
+
     submitAnswersButton.textContent = totalQuestions
         ? `Submit answers (${answeredCount}/${totalQuestions})`
         : "Submit answers";
@@ -258,6 +272,14 @@ function renderSubmissionSummary(payload) {
     submissionSummaryElement.innerHTML = `<p><strong>Score:</strong> ${summary.correct}/${summary.total} (${summary.score_percent}%)</p>`;
 }
 
+function setQuestionsLoading(isLoading) {
+    if (!questionsLoadingElement) {
+        return;
+    }
+
+    questionsLoadingElement.hidden = !isLoading;
+}
+
 function updateMetricsButtons() {
     if (metricsToggleButton) {
         metricsToggleButton.textContent = isMetricsVisible ? "Hide metrics" : "Show metrics";
@@ -431,6 +453,10 @@ async function submitAnswers() {
         return;
     }
 
+    if (hasSubmittedAnswers) {
+        return;
+    }
+
     const unanswered = allQuestions.filter((item) => !selectedAnswers[item.question_id]);
     if (unanswered.length) {
         errorElement.textContent = `Please answer all questions before submitting. Missing: ${unanswered.length}.`;
@@ -466,6 +492,7 @@ async function submitAnswers() {
             gradingResultsByQuestionId[resultItem.question_id] = resultItem;
         });
 
+        hasSubmittedAnswers = true;
         renderQuestions();
         renderSubmissionSummary(payload);
         setMetricsVisible(false);
@@ -504,10 +531,15 @@ async function fetchQuestions(event) {
 
     submitButton.disabled = true;
     statusElement.textContent = "Generating questions...";
+    setQuestionsLoading(true);
+    const loadingStartedAt = (window.performance && typeof window.performance.now === "function")
+        ? window.performance.now()
+        : Date.now();
     errorElement.textContent = "";
     allQuestions = [];
     selectedAnswers = {};
     gradingResultsByQuestionId = {};
+    hasSubmittedAnswers = false;
     resultsElement.innerHTML = "";
     resultCountElement.textContent = "";
     submissionStatusElement.textContent = "";
@@ -518,6 +550,8 @@ async function fetchQuestions(event) {
     updateSubmitAnswersButtonState();
 
     try {
+        // Let the browser render the loading indicator before network work begins.
+        await waitForNextPaint();
         const response = await fetch(`/questions?${params.toString()}`);
         const payload = await response.json();
 
@@ -536,6 +570,16 @@ async function fetchQuestions(event) {
         statusElement.textContent = "";
     } finally {
         submitButton.disabled = false;
+        const now = (window.performance && typeof window.performance.now === "function")
+            ? window.performance.now()
+            : Date.now();
+        const elapsed = now - loadingStartedAt;
+        if (elapsed < MIN_LOADING_VISIBILITY_MS) {
+            await new Promise((resolve) => {
+                window.setTimeout(resolve, MIN_LOADING_VISIBILITY_MS - elapsed);
+            });
+        }
+        setQuestionsLoading(false);
         countInput.value = String(safeCount);
     }
 }

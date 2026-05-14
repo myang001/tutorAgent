@@ -1,7 +1,6 @@
 import logging
 import traceback
 from pathlib import Path
-from threading import Lock
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -13,16 +12,23 @@ from starlette.concurrency import iterate_in_threadpool
 
 from app.agent import generate_questions
 from app.config import Settings, get_settings
+from app.storage import (
+    ensure_initialized,
+    get_details_by_learning_area,
+    get_metrics_summary,
+    get_questions_by_ids,
+    get_success_rate_by_difficulty,
+    insert_answer_attempts,
+    insert_questions,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+logger = logging.getLogger("app.api")
 
 app = FastAPI(title="NSW Year 8 Maths Question Agent API", version="0.1.0")
 static_dir = Path(__file__).resolve().parent / "static"
-
-logger = logging.getLogger("app.api")
-if not logging.getLogger().handlers:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
 
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
@@ -65,6 +71,7 @@ class QuestionItem(BaseModel):
     question: str
     difficulty: Literal["easy", "medium", "hard"]
     options: list[str]
+    correct_answer_text: str
 
 
 class InternalQuestionItem(BaseModel):
@@ -73,6 +80,7 @@ class InternalQuestionItem(BaseModel):
     difficulty: Literal["easy", "medium", "hard"]
     options: list[str]
     correct_option_key: Literal["A", "B", "C", "D"]
+    correct_answer_text: str
     solution_steps: list[str]
 
 
@@ -128,51 +136,10 @@ class SuccessRateResponse(BaseModel):
     details_by_learning_area: dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]]
 
 
-QUESTION_STORE: dict[str, InternalQuestionItem] = {}
-QUESTION_STORE_LOCK = Lock()
-SUCCESS_RATE_STORE: dict[Literal["easy", "medium", "hard"], dict[str, int]] = {
-    "easy": {"attempts": 0, "correct": 0},
-    "medium": {"attempts": 0, "correct": 0},
-    "hard": {"attempts": 0, "correct": 0},
-}
-LEARNING_AREA_SUCCESS_RATE_STORE: dict[str, dict[Literal["easy", "medium", "hard"], dict[str, int]]] = {}
-
-
-def _build_success_rate_snapshot() -> dict[Literal["easy", "medium", "hard"], SuccessRateStats]:
-    snapshot: dict[Literal["easy", "medium", "hard"], SuccessRateStats] = {}
-    for difficulty, counts in SUCCESS_RATE_STORE.items():
-        attempts = counts["attempts"]
-        correct = counts["correct"]
-        success_rate = round((correct / attempts) * 100, 2) if attempts else 0.0
-        snapshot[difficulty] = SuccessRateStats(
-            attempts=attempts,
-            correct=correct,
-            success_rate=success_rate,
-        )
-    return snapshot
-
-
-def _build_metrics_summary() -> MetricsSummary:
-    total_questions_answered = sum(item["attempts"] for item in SUCCESS_RATE_STORE.values())
-    total_correct = sum(item["correct"] for item in SUCCESS_RATE_STORE.values())
-    success_rate = round((total_correct / total_questions_answered) * 100, 2) if total_questions_answered else 0.0
-    return MetricsSummary(total_questions_answered=total_questions_answered, success_rate=success_rate)
-
-
-def _build_learning_area_success_rate_snapshot() -> dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]]:
-    snapshot: dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]] = {}
-    for learning_area, difficulty_store in LEARNING_AREA_SUCCESS_RATE_STORE.items():
-        snapshot[learning_area] = {}
-        for difficulty, counts in difficulty_store.items():
-            attempts = counts["attempts"]
-            correct = counts["correct"]
-            success_rate = round((correct / attempts) * 100, 2) if attempts else 0.0
-            snapshot[learning_area][difficulty] = SuccessRateStats(
-                attempts=attempts,
-                correct=correct,
-                success_rate=success_rate,
-            )
-    return snapshot
+def _db_path() -> str:
+    settings = get_settings()
+    ensure_initialized(settings.sqlite_path)
+    return settings.sqlite_path
 
 
 @app.get("/", include_in_schema=False)
@@ -181,8 +148,23 @@ def index() -> FileResponse:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, object]:
+    settings = get_settings()
+    db_info: dict[str, object] = {
+        "path": settings.sqlite_path,
+        "initialized": False,
+    }
+
+    try:
+        ensure_initialized(settings.sqlite_path)
+        db_info["initialized"] = True
+    except Exception as exc:
+        db_info["error"] = str(exc)
+
+    return {
+        "status": "ok",
+        "db": db_info,
+    }
 
 
 
@@ -217,18 +199,31 @@ def get_questions(
         ]
 
         question_items: list[QuestionItem] = []
-        with QUESTION_STORE_LOCK:
-            for item in internal_items:
-                question_id = uuid4().hex
-                QUESTION_STORE[question_id] = item.model_copy(update={"learning_area": normalized_learning_area})
-                question_items.append(
-                    QuestionItem(
-                        question_id=question_id,
-                        question=item.question,
-                        difficulty=item.difficulty,
-                        options=item.options,
-                    )
+        records_to_insert: list[dict[str, object]] = []
+        for item in internal_items:
+            question_id = uuid4().hex
+            question_items.append(
+                QuestionItem(
+                    question_id=question_id,
+                    question=item.question,
+                    difficulty=item.difficulty,
+                    options=item.options,
+                    correct_answer_text=item.correct_answer_text,
                 )
+            )
+            records_to_insert.append(
+                {
+                    "question_id": question_id,
+                    "learning_area": normalized_learning_area,
+                    "question": item.question,
+                    "difficulty": item.difficulty,
+                    "options": item.options,
+                    "correct_option_key": item.correct_option_key,
+                    "solution_steps": item.solution_steps,
+                }
+            )
+
+        insert_questions(_db_path(), records_to_insert)
         return question_items
     except Exception as exc:
         if settings.debug_errors:
@@ -246,58 +241,62 @@ def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
     if len(question_ids) != len(set(question_ids)):
         raise HTTPException(status_code=400, detail="Duplicate question_id values are not allowed.")
 
-    with QUESTION_STORE_LOCK:
-        missing_question_ids = [question_id for question_id in question_ids if question_id not in QUESTION_STORE]
-        if missing_question_ids:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Unknown question_id values: {', '.join(missing_question_ids)}",
-            )
-
-        results: list[SubmitAnswerResult] = []
-        correct_count = 0
-
-        for answer in payload.answers:
-            stored_item = QUESTION_STORE[answer.question_id]
-            is_correct = answer.selected_option_key == stored_item.correct_option_key
-            if is_correct:
-                correct_count += 1
-
-            SUCCESS_RATE_STORE[stored_item.difficulty]["attempts"] += 1
-            if is_correct:
-                SUCCESS_RATE_STORE[stored_item.difficulty]["correct"] += 1
-
-            learning_area_store = LEARNING_AREA_SUCCESS_RATE_STORE.setdefault(
-                stored_item.learning_area,
-                {
-                    "easy": {"attempts": 0, "correct": 0},
-                    "medium": {"attempts": 0, "correct": 0},
-                    "hard": {"attempts": 0, "correct": 0},
-                },
-            )
-            learning_area_store[stored_item.difficulty]["attempts"] += 1
-            if is_correct:
-                learning_area_store[stored_item.difficulty]["correct"] += 1
-
-            results.append(
-                SubmitAnswerResult(
-                    question_id=answer.question_id,
-                    difficulty=stored_item.difficulty,
-                    selected_option_key=answer.selected_option_key,
-                    correct_option_key=stored_item.correct_option_key,
-                    is_correct=is_correct,
-                    solution_steps=stored_item.solution_steps,
-                )
-            )
-
-        total_count = len(payload.answers)
-        summary = SubmitAnswersSummary(
-            total=total_count,
-            correct=correct_count,
-            incorrect=total_count - correct_count,
-            score_percent=round((correct_count / total_count) * 100, 2),
+    stored_items = get_questions_by_ids(_db_path(), question_ids)
+    missing_question_ids = [question_id for question_id in question_ids if question_id not in stored_items]
+    if missing_question_ids:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown question_id values: {', '.join(missing_question_ids)}",
         )
-        success_rate_by_difficulty = _build_success_rate_snapshot()
+
+    results: list[SubmitAnswerResult] = []
+    attempts_to_insert: list[dict[str, object]] = []
+    correct_count = 0
+
+    for answer in payload.answers:
+        stored_item = stored_items[answer.question_id]
+        is_correct = answer.selected_option_key == stored_item["correct_option_key"]
+        if is_correct:
+            correct_count += 1
+
+        attempts_to_insert.append(
+            {
+                "question_id": answer.question_id,
+                "learning_area": stored_item["learning_area"],
+                "difficulty": stored_item["difficulty"],
+                "selected_option_key": answer.selected_option_key,
+                "is_correct": is_correct,
+            }
+        )
+
+        results.append(
+            SubmitAnswerResult(
+                question_id=answer.question_id,
+                difficulty=stored_item["difficulty"],
+                selected_option_key=answer.selected_option_key,
+                correct_option_key=stored_item["correct_option_key"],
+                is_correct=is_correct,
+                solution_steps=list(stored_item["solution_steps"]),
+            )
+        )
+
+    insert_answer_attempts(_db_path(), attempts_to_insert)
+    total_count = len(payload.answers)
+    summary = SubmitAnswersSummary(
+        total=total_count,
+        correct=correct_count,
+        incorrect=total_count - correct_count,
+        score_percent=round((correct_count / total_count) * 100, 2),
+    )
+    success_rate_raw = get_success_rate_by_difficulty(_db_path())
+    success_rate_by_difficulty = {
+        difficulty: SuccessRateStats(
+            attempts=int(stats["attempts"]),
+            correct=int(stats["correct"]),
+            success_rate=float(stats["success_rate"]),
+        )
+        for difficulty, stats in success_rate_raw.items()
+    }
 
     return SubmitAnswersResponse(
         results=results,
@@ -308,10 +307,34 @@ def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
 
 @app.get("/stats/success-rate", response_model=SuccessRateResponse)
 def get_success_rate() -> SuccessRateResponse:
-    with QUESTION_STORE_LOCK:
-        success_rate_by_difficulty = _build_success_rate_snapshot()
-        summary = _build_metrics_summary()
-        details_by_learning_area = _build_learning_area_success_rate_snapshot()
+    success_rate_raw = get_success_rate_by_difficulty(_db_path())
+    success_rate_by_difficulty = {
+        difficulty: SuccessRateStats(
+            attempts=int(stats["attempts"]),
+            correct=int(stats["correct"]),
+            success_rate=float(stats["success_rate"]),
+        )
+        for difficulty, stats in success_rate_raw.items()
+    }
+
+    summary_raw = get_metrics_summary(_db_path())
+    summary = MetricsSummary(
+        total_questions_answered=int(summary_raw["total_questions_answered"]),
+        success_rate=float(summary_raw["success_rate"]),
+    )
+
+    details_raw = get_details_by_learning_area(_db_path())
+    details_by_learning_area: dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]] = {}
+    for learning_area, difficulty_stats in details_raw.items():
+        details_by_learning_area[learning_area] = {
+            difficulty: SuccessRateStats(
+                attempts=int(stats["attempts"]),
+                correct=int(stats["correct"]),
+                success_rate=float(stats["success_rate"]),
+            )
+            for difficulty, stats in difficulty_stats.items()
+        }
+
     return SuccessRateResponse(
         success_rate_by_difficulty=success_rate_by_difficulty,
         summary=summary,

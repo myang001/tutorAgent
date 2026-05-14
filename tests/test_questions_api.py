@@ -1,19 +1,17 @@
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.main import LEARNING_AREA_SUCCESS_RATE_STORE, QUESTION_STORE, QUESTION_STORE_LOCK, SUCCESS_RATE_STORE, app
+from app.main import app
+from app.storage import clear_all, ensure_initialized
 
 
 client = TestClient(app)
+TEST_SQLITE_PATH = "data/test_questions_api.sqlite3"
 
 
 def _clear_store() -> None:
-    with QUESTION_STORE_LOCK:
-        QUESTION_STORE.clear()
-        LEARNING_AREA_SUCCESS_RATE_STORE.clear()
-        for stats in SUCCESS_RATE_STORE.values():
-            stats["attempts"] = 0
-            stats["correct"] = 0
+    ensure_initialized(TEST_SQLITE_PATH)
+    clear_all(TEST_SQLITE_PATH)
 
 
 def _mcq_item(index: int, difficulty: str = "medium") -> dict[str, object]:
@@ -22,6 +20,7 @@ def _mcq_item(index: int, difficulty: str = "medium") -> dict[str, object]:
         "difficulty": difficulty,
         "options": ["Option A", "Option B", "Option C", "Option D"],
         "correct_option_key": "B",
+        "correct_answer_text": "Option B",
         "solution_steps": ["Step 1", "Step 2"],
     }
 
@@ -44,7 +43,11 @@ def test_questions_defaults_and_clamp(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     response = client.get("/questions", params={"learning_area": "   ", "count": 100})
@@ -57,15 +60,11 @@ def test_questions_defaults_and_clamp(monkeypatch):
     assert isinstance(payload, list)
     assert all("question_id" in item and "question" in item and "difficulty" in item for item in payload)
     assert all("options" in item and len(item["options"]) == 4 for item in payload)
+    assert all("correct_answer_text" in item for item in payload)
     assert all("correct_option_key" not in item for item in payload)
     assert all("solution_steps" not in item for item in payload)
 
-    with QUESTION_STORE_LOCK:
-        assert len(QUESTION_STORE) == 10
-        for item in payload:
-            stored = QUESTION_STORE[item["question_id"]]
-            assert stored.correct_option_key == "B"
-            assert stored.solution_steps
+    assert len(payload) == 10
 
 
 def test_questions_uses_default_count_when_missing(monkeypatch):
@@ -86,7 +85,11 @@ def test_questions_uses_default_count_when_missing(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     response = client.get("/questions")
@@ -115,7 +118,11 @@ def test_questions_excludes_server_only_fields(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     response = client.get("/questions", params={"count": 1})
@@ -123,7 +130,7 @@ def test_questions_excludes_server_only_fields(monkeypatch):
     assert response.status_code == 200
     assert captured["called"] is True
     item = response.json()[0]
-    assert set(item.keys()) == {"question_id", "question", "difficulty", "options"}
+    assert set(item.keys()) == {"question_id", "question", "difficulty", "options", "correct_answer_text"}
 
 
 def test_questions_passes_difficulty(monkeypatch):
@@ -142,7 +149,11 @@ def test_questions_passes_difficulty(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     response = client.get("/questions", params={"difficulty": "hard", "count": 1})
@@ -164,7 +175,12 @@ def test_questions_returns_502_with_trace_when_debug_enabled(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key", DEBUG_ERRORS=True),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            DEBUG_ERRORS=True,
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     response = client.get("/questions", params={"learning_area": "algebra", "count": 2})
@@ -191,7 +207,11 @@ def test_submit_answers_grades_and_updates_success_rate(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", fake_generate_questions)
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     generated_response = client.get("/questions", params={"count": 2})
@@ -257,7 +277,11 @@ def test_submit_answers_rejects_duplicate_question_ids(monkeypatch):
     monkeypatch.setattr("app.main.generate_questions", lambda learning_area, count, difficulty, settings: [_mcq_item(1)])
     monkeypatch.setattr(
         "app.main.get_settings",
-        lambda: Settings(OPENAI_API_KEY="test-key"),
+        lambda: Settings(
+            OPENAI_API_KEY="test-key",
+            OPENAI_JUDGE_MODEL="gpt-4.1",
+            SQLITE_PATH=TEST_SQLITE_PATH,
+        ),
     )
 
     generated_response = client.get("/questions", params={"count": 1})

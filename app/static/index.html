@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hogwarts Maths Question Agent</title>
     <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="icon" type="image/png" href="/static/favicon.png">
 </head>
 <body>
     <main class="page">
@@ -58,6 +59,9 @@
             </form>
 
             <p id="status" class="status" aria-live="polite"></p>
+            <div id="questions-loading" class="questions-loading" hidden aria-live="polite">
+                <img src="/static/loading.gif" alt="" aria-hidden="true" />
+            </div>
             <p id="error" class="error" aria-live="assertive"></p>
         </section>
 
@@ -65,12 +69,6 @@
             <div class="results-header">
                 <h2>Questions from the Great Hall</h2>
                 <div class="results-tools">
-                    <button id="download-pdf-button" type="button" class="download-button" disabled>
-                        Download PDF
-                    </button>
-                    <button id="metrics-toggle-button" type="button" class="metrics-toggle-button">
-                        Show metrics
-                    </button>
                     <fieldset class="difficulty-toggle">
                         <legend class="visually-hidden">Filter questions by difficulty</legend>
                         <button type="button" class="toggle-button is-active" data-filter="all">All</button>
@@ -83,6 +81,12 @@
             </div>
             <ol id="results" class="results-list"></ol>
             <div class="submission-actions">
+                <button id="download-pdf-button" type="button" class="download-button" disabled>
+                    Download PDF
+                </button>
+                <button id="metrics-toggle-button" type="button" class="metrics-toggle-button">
+                    Show metrics
+                </button>
                 <button id="submit-answers-button" type="button" class="submit-answers-button" disabled>
                     Submit answers
                 </button>

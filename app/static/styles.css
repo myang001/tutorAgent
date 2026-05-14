@@ -151,6 +151,24 @@ button:disabled {
     color: var(--muted);
 }
 
+.questions-loading {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--muted);
+}
+
+.questions-loading img {
+    display: block;
+    margin: auto;
+}
+
+.questions-loading[hidden] {
+    display: none;
+}
+
 .error {
     color: var(--error);
     white-space: pre-wrap;
@@ -168,7 +186,7 @@ button:disabled {
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
-    justify-content: flex-end;
+    justify-content: flex-start;
 }
 
 .download-button {
@@ -275,6 +293,10 @@ button:disabled {
 
 .submission-actions {
     margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
 }
 
 .question-card {
