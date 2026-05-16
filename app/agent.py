@@ -44,7 +44,9 @@ For each generated question, silently do this workflow before writing JSON:
 4) Shuffle the four options in the final output.
 5) Must set correct_answer_text to the value of variable X.
 
-Before writing the final JSON, call the tool `question_history_lookup` once to inspect recent question history and avoid duplicates/near-duplicates.
+Before writing the final JSON, use these tools as needed to avoid repeats:
+- `question_duplicate_check`
+- `question_similarity_check`
 
 Always include solution_steps for each question, showing the reasoning and calculations that lead to the correct answer.
 Return exactly a JSON array where each item is an object with:
@@ -241,23 +243,57 @@ def _request_questions(
     count: int,
     difficulty: str | None,
 ) -> list[dict[str, Any]]:
-    @tool("question_history_lookup")
-    def question_history_lookup(query: str = "") -> str:
-        """Return recent question history for duplicate checks."""
-        logger.info("tool question_history_lookup is invoked")
-        signatures = get_recent_question_signatures(
-            db_path=db_path,
-            learning_area=learning_area,
-            difficulty=difficulty,
-            limit=TOOL_HISTORY_LOOKBACK_LIMIT,
-        )
+    cached_signatures: list[dict[str, str]] | None = None
+
+    def get_cached_signatures() -> list[dict[str, str]]:
+        nonlocal cached_signatures
+        if cached_signatures is None:
+            cached_signatures = get_recent_question_signatures(
+                db_path=db_path,
+                learning_area=learning_area,
+                difficulty=difficulty,
+                limit=TOOL_HISTORY_LOOKBACK_LIMIT,
+            )
+        return cached_signatures
+
+    @tool("question_duplicate_check")
+    def question_duplicate_check(question_text: str) -> str:
+        """Check whether a question is an exact duplicate of recent history."""
+        logger.info("tool question_duplicate_check is invoked")
+        signatures = get_cached_signatures()
+        candidate_md5 = question_md5(question_text)
+        duplicate = any(item["question_md5"] == candidate_md5 for item in signatures)
         payload = {
-            "query": query,
-            "recent_questions": signatures,
+            "question_text": question_text,
+            "question_md5": candidate_md5,
+            "is_duplicate": duplicate,
         }
         return json.dumps(payload, ensure_ascii=True)
 
-    llm_with_tools = llm.bind_tools([question_history_lookup])
+    @tool("question_similarity_check")
+    def question_similarity_check(question_text: str) -> str:
+        """Check whether a question is too similar to recent history."""
+        logger.info("tool question_similarity_check is invoked")
+        signatures = get_cached_signatures()
+        historical_texts = [item["question"] for item in signatures]
+        historical_md5s = {item["question_md5"] for item in signatures}
+        similarity_reason = _find_similarity_conflict(
+            question_text=question_text,
+            historical_texts=historical_texts,
+            historical_md5s=historical_md5s,
+        )
+        payload = {
+            "question_text": question_text,
+            "is_too_similar": bool(similarity_reason),
+            "reason": similarity_reason or "",
+        }
+        return json.dumps(payload, ensure_ascii=True)
+
+    tool_registry = {
+        "question_duplicate_check": question_duplicate_check,
+        "question_similarity_check": question_similarity_check,
+    }
+    llm_with_tools = llm.bind_tools(list(tool_registry.values()))
     user_prompt = _build_user_prompt(learning_area=learning_area, count=count, difficulty=difficulty)
     request_chain = (
         ChatPromptTemplate.from_messages(
@@ -278,15 +314,17 @@ def _request_questions(
 
     tool_calls = getattr(response, "tool_calls", []) or []
     for call in tool_calls:
-        if call.get("name") != "question_history_lookup":
+        tool_name = str(call.get("name", ""))
+        tool_impl = tool_registry.get(tool_name)
+        if not tool_impl:
             continue
         tool_args = call.get("args")
-        tool_result = question_history_lookup.invoke(tool_args if isinstance(tool_args, dict) else {})
+        tool_result = tool_impl.invoke(tool_args if isinstance(tool_args, dict) else {})
         messages.append(
             ToolMessage(
                 content=tool_result,
                 tool_call_id=str(call.get("id", "")),
-                name="question_history_lookup",
+                name=tool_name,
             )
         )
 
