@@ -304,7 +304,7 @@ def test_generate_questions_retries_when_candidate_is_too_similar(monkeypatch) -
     assert calls["generator"] == 2
 
 
-def test_generate_questions_supports_question_duplicate_check_tool_call(monkeypatch) -> None:
+def test_generate_questions_supports_question_history_lookup_tool_call(monkeypatch) -> None:
     calls: dict[str, int] = {"generator": 0}
 
     class FakeResponse:
@@ -328,10 +328,8 @@ def test_generate_questions_supports_question_duplicate_check_tool_call(monkeypa
                         tool_calls=[
                             {
                                 "id": "call-1",
-                                "name": "question_duplicate_check",
-                                "args": {
-                                    "question_text": "A bus has 18 students and 7 more board at the next stop. How many now?"
-                                },
+                                "name": "question_history_lookup",
+                                "args": {"query": "avoid repeats"},
                             }
                         ],
                     )
@@ -370,80 +368,5 @@ def test_generate_questions_supports_question_duplicate_check_tool_call(monkeypa
     assert len(questions) == 1
     assert questions[0]["correct_option_key"] == "C"
     assert calls["generator"] == 2
-
-
-def test_generate_questions_caches_history_across_tool_calls(monkeypatch) -> None:
-    calls: dict[str, int] = {"generator": 0, "history_lookup": 0}
-
-    class FakeResponse:
-        def __init__(self, content: str, tool_calls: list[dict[str, object]] | None = None):
-            self.content = content
-            self.tool_calls = tool_calls or []
-
-    class FakeChatOpenAI:
-        def __init__(self, *, model: str, **_: object) -> None:
-            self.model = model
-
-        def bind_tools(self, _tools: list[object]) -> "FakeChatOpenAI":
-            return self
-
-        def invoke(self, _messages: list[object]) -> FakeResponse:
-            if self.model == "gen-model":
-                calls["generator"] += 1
-                if calls["generator"] == 1:
-                    return FakeResponse(
-                        "",
-                        tool_calls=[
-                            {
-                                "id": "call-1",
-                                "name": "question_duplicate_check",
-                                "args": {"question_text": "Q draft"},
-                            },
-                            {
-                                "id": "call-2",
-                                "name": "question_similarity_check",
-                                "args": {"question_text": "Q draft"},
-                            },
-                        ],
-                    )
-
-                return FakeResponse(
-                    """
-                    [
-                      {
-                        "question": "A bus has 18 students and 7 more board at the next stop. How many now?",
-                        "difficulty": "easy",
-                        "options": ["23", "24", "25", "26"],
-                        "correct_answer_text": "25",
-                        "solution_steps": ["18 + 7 = 25"]
-                      }
-                    ]
-                    """.strip()
-                )
-
-            return FakeResponse('{"is_valid": true, "reason": "ok"}')
-
-    def fake_get_recent_question_signatures(**_: object) -> list[dict[str, str]]:
-        calls["history_lookup"] += 1
-        return [{"question": "Existing question", "question_md5": "existing-md5"}]
-
-    monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
-    monkeypatch.setattr("app.agent.get_recent_question_signatures", fake_get_recent_question_signatures)
-
-    settings = Settings(
-        OPENAI_API_KEY="test-key",
-        OPENAI_MODEL="gen-model",
-        OPENAI_JUDGE_MODEL="judge-model",
-    )
-    questions = generate_questions(
-        learning_area="general",
-        count=1,
-        difficulty="easy",
-        settings=settings,
-    )
-
-    assert len(questions) == 1
-    # One lookup for tool calls + one lookup in generate_questions baseline history load.
-    assert calls["history_lookup"] == 2
 
 
