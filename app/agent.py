@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import ast
 from difflib import SequenceMatcher
 from typing import Any, Literal, cast
 
@@ -44,9 +45,10 @@ For each generated question, silently do this workflow before writing JSON:
 4) Shuffle the four options in the final output.
 5) Must set correct_answer_text to the value of variable X.
 
-Before writing the final JSON, use these tools as needed to avoid repeats:
+Before writing the final JSON, use these tools as needed:
 - `question_duplicate_check`
 - `question_similarity_check`
+- `calculator` for exact arithmetic
 
 Always include solution_steps for each question, showing the reasoning and calculations that lead to the correct answer.
 Return exactly a JSON array where each item is an object with:
@@ -236,6 +238,39 @@ def _find_similarity_conflict(
     return None
 
 
+_ALLOWED_CALC_BIN_OPS: dict[type[ast.operator], Any] = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.FloorDiv: lambda a, b: a // b,
+    ast.Mod: lambda a, b: a % b,
+    ast.Pow: lambda a, b: a ** b,
+}
+
+_ALLOWED_CALC_UNARY_OPS: dict[type[ast.unaryop], Any] = {
+    ast.UAdd: lambda a: +a,
+    ast.USub: lambda a: -a,
+}
+
+
+def _calculate_expression(expression: str) -> float:
+    parsed = ast.parse(expression, mode="eval")
+
+    def _eval(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_CALC_BIN_OPS:
+            return float(_ALLOWED_CALC_BIN_OPS[type(node.op)](_eval(node.left), _eval(node.right)))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_CALC_UNARY_OPS:
+            return float(_ALLOWED_CALC_UNARY_OPS[type(node.op)](_eval(node.operand)))
+        raise ValueError("Unsupported expression. Use numbers and arithmetic operators only.")
+
+    return _eval(parsed)
+
+
 def _request_questions(
     llm: ChatOpenAI,
     db_path: str,
@@ -255,6 +290,25 @@ def _request_questions(
                 limit=TOOL_HISTORY_LOOKBACK_LIMIT,
             )
         return cached_signatures
+
+    def normalize_tool_args(tool_name: str, raw_args: Any) -> dict[str, Any]:
+        if isinstance(raw_args, dict):
+            return raw_args
+
+        if isinstance(raw_args, str):
+            stripped = raw_args.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+
+            arg_key = "expression" if tool_name == "calculator" else "question_text"
+            return {arg_key: raw_args}
+
+        return {}
 
     @tool("question_duplicate_check")
     def question_duplicate_check(question_text: str) -> str:
@@ -289,9 +343,21 @@ def _request_questions(
         }
         return json.dumps(payload, ensure_ascii=True)
 
+    @tool("calculator")
+    def calculator(expression: str) -> str:
+        """Evaluate an arithmetic expression safely."""
+        logger.info("tool calculator is invoked")
+        try:
+            value = _calculate_expression(expression)
+            result_value: int | float = int(value) if value.is_integer() else value
+            return json.dumps({"expression": expression, "result": result_value}, ensure_ascii=True)
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"expression": expression, "error": str(exc)}, ensure_ascii=True)
+
     tool_registry = {
         "question_duplicate_check": question_duplicate_check,
         "question_similarity_check": question_similarity_check,
+        "calculator": calculator,
     }
     llm_with_tools = llm.bind_tools(list(tool_registry.values()))
     user_prompt = _build_user_prompt(learning_area=learning_area, count=count, difficulty=difficulty)
@@ -312,27 +378,64 @@ def _request_questions(
     ]
     messages.append(response)
 
-    tool_calls = getattr(response, "tool_calls", []) or []
-    for call in tool_calls:
-        tool_name = str(call.get("name", ""))
-        tool_impl = tool_registry.get(tool_name)
-        if not tool_impl:
-            continue
-        tool_args = call.get("args")
-        tool_result = tool_impl.invoke(tool_args if isinstance(tool_args, dict) else {})
-        messages.append(
-            ToolMessage(
-                content=tool_result,
-                tool_call_id=str(call.get("id", "")),
-                name=tool_name,
+    follow_up_chain = RunnableLambda(lambda payload: llm_with_tools.invoke(payload["messages"]))
+    max_tool_rounds = 4
+    current_round = 0
+    while current_round < max_tool_rounds:
+        tool_calls = getattr(response, "tool_calls", []) or []
+        if not tool_calls:
+            break
+
+        for call in tool_calls:
+            tool_name = str(call.get("name", ""))
+            tool_impl = tool_registry.get(tool_name)
+            if not tool_impl:
+                continue
+            tool_args = normalize_tool_args(tool_name, call.get("args"))
+            try:
+                tool_result = tool_impl.invoke(tool_args)
+            except Exception as exc:  # noqa: BLE001
+                tool_result = json.dumps(
+                    {
+                        "tool": tool_name,
+                        "args": tool_args,
+                        "error": str(exc),
+                    },
+                    ensure_ascii=True,
+                )
+            messages.append(
+                ToolMessage(
+                    content=tool_result,
+                    tool_call_id=str(call.get("id", "")),
+                    name=tool_name,
+                )
             )
+
+        response = follow_up_chain.invoke({"messages": messages})
+        messages.append(response)
+        current_round += 1
+
+    remaining_tool_calls = getattr(response, "tool_calls", []) or []
+    if remaining_tool_calls:
+        logger.warning(
+            "Tool loop reached max rounds (%s). Forcing final JSON response without further tool calls.",
+            max_tool_rounds,
+        )
+        response = llm.invoke(
+            messages
+            + [
+                HumanMessage(
+                    content=(
+                        "Now return the final JSON array response only. "
+                        "Do not call any tools."
+                    )
+                )
+            ]
         )
 
-    if tool_calls:
-        follow_up_chain = RunnableLambda(lambda payload: llm_with_tools.invoke(payload["messages"]))
-        response = follow_up_chain.invoke({"messages": messages})
-
     raw_text = _extract_text_content(response.content)
+    if not raw_text.strip():
+        raise ValueError("LLM returned empty content after tool execution.")
     return _parse_questions(
         raw_text,
         requested_difficulty=difficulty,

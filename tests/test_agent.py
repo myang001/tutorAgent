@@ -372,6 +372,160 @@ def test_generate_questions_supports_question_duplicate_check_tool_call(monkeypa
     assert calls["generator"] == 2
 
 
+def test_generate_questions_supports_calculator_tool_call(monkeypatch) -> None:
+    calls: dict[str, int] = {"generator": 0, "calculator": 0}
+
+    class FakeResponse:
+        def __init__(self, content: str, tool_calls: list[dict[str, object]] | None = None):
+            self.content = content
+            self.tool_calls = tool_calls or []
+
+    class FakeChatOpenAI:
+        def __init__(self, *, model: str, **_: object) -> None:
+            self.model = model
+
+        def bind_tools(self, _tools: list[object]) -> "FakeChatOpenAI":
+            return self
+
+        def invoke(self, _messages: list[object]) -> FakeResponse:
+            if self.model == "gen-model":
+                calls["generator"] += 1
+                if calls["generator"] == 1:
+                    return FakeResponse(
+                        "",
+                        tool_calls=[
+                            {
+                                "id": "calc-1",
+                                "name": "calculator",
+                                "args": "(18.5 * 3 - 7) / 2",
+                            }
+                        ],
+                    )
+
+                return FakeResponse(
+                    """
+                    [
+                      {
+                        "question": "A bus has 18 students and 7 more board at the next stop. How many now?",
+                        "difficulty": "easy",
+                        "options": ["23", "24", "25", "26"],
+                        "correct_answer_text": "25",
+                        "solution_steps": ["18 + 7 = 25"]
+                      }
+                    ]
+                    """.strip()
+                )
+
+            return FakeResponse('{"is_valid": true, "reason": "ok"}')
+
+    def fake_calculate_expression(expression: str) -> float:
+        calls["calculator"] += 1
+        assert expression == "(18.5 * 3 - 7) / 2"
+        return 24.25
+
+    monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
+    monkeypatch.setattr("app.agent._calculate_expression", fake_calculate_expression)
+
+    settings = Settings(
+        OPENAI_API_KEY="test-key",
+        OPENAI_MODEL="gen-model",
+        OPENAI_JUDGE_MODEL="judge-model",
+    )
+    questions = generate_questions(
+        learning_area="general",
+        count=1,
+        difficulty="easy",
+        settings=settings,
+    )
+
+    assert len(questions) == 1
+    assert calls["calculator"] == 1
+
+
+def test_generate_questions_supports_multi_round_tool_calls(monkeypatch) -> None:
+    calls: dict[str, int] = {"generator": 0, "calculator": 0}
+
+    class FakeResponse:
+        def __init__(self, content: str, tool_calls: list[dict[str, object]] | None = None):
+            self.content = content
+            self.tool_calls = tool_calls or []
+
+    class FakeChatOpenAI:
+        def __init__(self, *, model: str, **_: object) -> None:
+            self.model = model
+
+        def bind_tools(self, _tools: list[object]) -> "FakeChatOpenAI":
+            return self
+
+        def invoke(self, _messages: list[object]) -> FakeResponse:
+            if self.model != "gen-model":
+                return FakeResponse('{"is_valid": true, "reason": "ok"}')
+
+            calls["generator"] += 1
+            if calls["generator"] == 1:
+                return FakeResponse(
+                    "",
+                    tool_calls=[
+                        {
+                            "id": "calc-1",
+                            "name": "calculator",
+                            "args": "(18.5 * 3 - 7) / 2",
+                        }
+                    ],
+                )
+
+            if calls["generator"] == 2:
+                return FakeResponse(
+                    "",
+                    tool_calls=[
+                        {
+                            "id": "dup-1",
+                            "name": "question_duplicate_check",
+                            "args": {"question_text": "A bus has 18 students and 7 more board at the next stop. How many now?"},
+                        }
+                    ],
+                )
+
+            return FakeResponse(
+                """
+                [
+                  {
+                    "question": "A bus has 18 students and 7 more board at the next stop. How many now?",
+                    "difficulty": "easy",
+                    "options": ["23", "24", "25", "26"],
+                    "correct_answer_text": "25",
+                    "solution_steps": ["18 + 7 = 25"]
+                  }
+                ]
+                """.strip()
+            )
+
+    def fake_calculate_expression(expression: str) -> float:
+        calls["calculator"] += 1
+        assert expression == "(18.5 * 3 - 7) / 2"
+        return 24.25
+
+    monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
+    monkeypatch.setattr("app.agent._calculate_expression", fake_calculate_expression)
+
+    settings = Settings(
+        OPENAI_API_KEY="test-key",
+        OPENAI_MODEL="gen-model",
+        OPENAI_JUDGE_MODEL="judge-model",
+    )
+    questions = generate_questions(
+        learning_area="general",
+        count=1,
+        difficulty="easy",
+        settings=settings,
+    )
+
+    assert len(questions) == 1
+    assert calls["calculator"] == 1
+
+
 def test_generate_questions_caches_history_across_tool_calls(monkeypatch) -> None:
     calls: dict[str, int] = {"generator": 0, "history_lookup": 0}
 
