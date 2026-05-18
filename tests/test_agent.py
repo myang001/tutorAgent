@@ -1,6 +1,6 @@
 import pytest
 
-from app.agent import _parse_questions, generate_questions
+from app.agent import _invoke_calculator_tool, _parse_questions, generate_questions
 from app.config import Settings
 
 
@@ -418,14 +418,15 @@ def test_generate_questions_supports_calculator_tool_call(monkeypatch) -> None:
 
             return FakeResponse('{"is_valid": true, "reason": "ok"}')
 
-    def fake_calculate_expression(expression: str) -> float:
+    def fake_invoke_calculator_tool(*, expression: str, settings: Settings) -> dict[str, object]:
         calls["calculator"] += 1
         assert expression == "(18.5 * 3 - 7) / 2"
-        return 24.25
+        assert settings.openai_model == "gen-model"
+        return {"expression": expression, "result": 24.25}
 
     monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
     monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
-    monkeypatch.setattr("app.agent._calculate_expression", fake_calculate_expression)
+    monkeypatch.setattr("app.agent._invoke_calculator_tool", fake_invoke_calculator_tool)
 
     settings = Settings(
         OPENAI_API_KEY="test-key",
@@ -501,14 +502,15 @@ def test_generate_questions_supports_multi_round_tool_calls(monkeypatch) -> None
                 """.strip()
             )
 
-    def fake_calculate_expression(expression: str) -> float:
+    def fake_invoke_calculator_tool(*, expression: str, settings: Settings) -> dict[str, object]:
         calls["calculator"] += 1
         assert expression == "(18.5 * 3 - 7) / 2"
-        return 24.25
+        assert settings.openai_model == "gen-model"
+        return {"expression": expression, "result": 24.25}
 
     monkeypatch.setattr("app.agent.ChatOpenAI", FakeChatOpenAI)
     monkeypatch.setattr("app.agent.get_recent_question_signatures", lambda **_: [])
-    monkeypatch.setattr("app.agent._calculate_expression", fake_calculate_expression)
+    monkeypatch.setattr("app.agent._invoke_calculator_tool", fake_invoke_calculator_tool)
 
     settings = Settings(
         OPENAI_API_KEY="test-key",
@@ -599,5 +601,45 @@ def test_generate_questions_caches_history_across_tool_calls(monkeypatch) -> Non
     assert len(questions) == 1
     # One lookup for tool calls + one lookup in generate_questions baseline history load.
     assert calls["history_lookup"] == 2
+
+
+def test_invoke_calculator_tool_uses_mcp(monkeypatch) -> None:
+    calls: dict[str, int] = {"mcp": 0}
+
+    def fake_mcp(expression: str, *, command: str, timeout_seconds: float) -> dict[str, object]:
+        calls["mcp"] += 1
+        assert expression == "3 * 4"
+        assert command == "python -m app.mcp_server.calculator_server"
+        assert timeout_seconds == 2.0
+        return {"expression": expression, "result": 12}
+
+    monkeypatch.setattr("app.agent.invoke_calculator_via_mcp", fake_mcp)
+
+    settings = Settings(
+        OPENAI_API_KEY="test-key",
+        OPENAI_MODEL="gen-model",
+        OPENAI_JUDGE_MODEL="judge-model"
+    )
+
+    payload = _invoke_calculator_tool("3 * 4", settings=settings)
+    assert payload["result"] == 12
+    assert calls["mcp"] == 1
+
+
+def test_invoke_calculator_tool_returns_error_when_mcp_fails(monkeypatch) -> None:
+    def fake_mcp(_expression: str, *, command: str, timeout_seconds: float) -> dict[str, object]:
+        _ = (command, timeout_seconds)
+        raise RuntimeError("mcp unavailable")
+
+    monkeypatch.setattr("app.agent.invoke_calculator_via_mcp", fake_mcp)
+
+    settings = Settings(
+        OPENAI_API_KEY="test-key",
+        OPENAI_MODEL="gen-model",
+        OPENAI_JUDGE_MODEL="judge-model",
+    )
+
+    payload = _invoke_calculator_tool("6 / 2", settings=settings)
+    assert "mcp unavailable" in str(payload.get("error", ""))
 
 

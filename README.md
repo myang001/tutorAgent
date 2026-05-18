@@ -43,6 +43,8 @@ FastAPI + LangChain service that generates Year 8 NSW Australia maths questions 
 - `app/static/app.js`: browser-side API integration
 - `app/config.py`: environment-backed settings
 - `app/storage.py`: SQLite schema and data access helpers
+- `app/calculator_core.py`: shared safe arithmetic evaluator used by the MCP calculator server
+- `app/mcp_server/calculator_server.py`: local stdio FastMCP server for `calculator`
 - `tests/test_questions_api.py`: API behavior tests
 - `tests/test_ui.py`: UI route and static asset tests
 - `scripts/run_local.py`: tiny local runner
@@ -64,7 +66,15 @@ OPENAI_API_KEY=your_real_key_here
 OPENAI_MODEL=gpt-4.1
 OPENAI_JUDGE_MODEL=gpt-4.1
 SQLITE_PATH=data/tutor_agent.sqlite3
+MCP_CALCULATOR_COMMAND="python -m app.mcp_server.calculator_server"
+MCP_CALCULATOR_TIMEOUT_SECONDS=5
 ```
+
+### Calculator tool via local MCP server
+
+- The app invokes `calculator` through a local stdio MCP server command.
+- The local server implementation uses FastMCP from the Python MCP SDK.
+- If MCP is unavailable or times out, calculator tool calls return an error payload.
 
 ## Run
 
@@ -76,6 +86,13 @@ Or with uvicorn directly:
 
 ```powershell
 uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Run with explicit calculator MCP command override:
+
+```powershell
+$env:MCP_CALCULATOR_COMMAND = 'python -m app.mcp_server.calculator_server'
+python scripts/run_local.py
 ```
 
 ## API Usage

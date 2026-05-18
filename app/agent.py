@@ -1,7 +1,6 @@
 import json
 import logging
 import re
-import ast
 from difflib import SequenceMatcher
 from typing import Any, Literal, cast
 
@@ -12,6 +11,7 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from app.mcp.mcp_client import invoke_calculator_via_mcp
 from app.storage import get_recent_question_signatures, question_md5
 
 from app.config import Settings
@@ -238,41 +238,26 @@ def _find_similarity_conflict(
     return None
 
 
-_ALLOWED_CALC_BIN_OPS: dict[type[ast.operator], Any] = {
-    ast.Add: lambda a, b: a + b,
-    ast.Sub: lambda a, b: a - b,
-    ast.Mult: lambda a, b: a * b,
-    ast.Div: lambda a, b: a / b,
-    ast.FloorDiv: lambda a, b: a // b,
-    ast.Mod: lambda a, b: a % b,
-    ast.Pow: lambda a, b: a ** b,
-}
-
-_ALLOWED_CALC_UNARY_OPS: dict[type[ast.unaryop], Any] = {
-    ast.UAdd: lambda a: +a,
-    ast.USub: lambda a: -a,
-}
-
-
-def _calculate_expression(expression: str) -> float:
-    parsed = ast.parse(expression, mode="eval")
-
-    def _eval(node: ast.AST) -> float:
-        if isinstance(node, ast.Expression):
-            return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return float(node.value)
-        if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_CALC_BIN_OPS:
-            return float(_ALLOWED_CALC_BIN_OPS[type(node.op)](_eval(node.left), _eval(node.right)))
-        if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_CALC_UNARY_OPS:
-            return float(_ALLOWED_CALC_UNARY_OPS[type(node.op)](_eval(node.operand)))
-        raise ValueError("Unsupported expression. Use numbers and arithmetic operators only.")
-
-    return _eval(parsed)
+def _invoke_calculator_tool(expression: str, settings: Settings) -> dict[str, Any]:
+    try:
+        payload = invoke_calculator_via_mcp(
+            expression,
+            command=settings.mcp_calculator_command,
+            timeout_seconds=settings.mcp_calculator_timeout_seconds,
+        )
+        if "result" in payload or "error" in payload:
+            return {"expression": expression, **payload}
+        return {
+            "expression": expression,
+            "error": "MCP calculator response missing result/error fields.",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"expression": expression, "error": str(exc)}
 
 
 def _request_questions(
     llm: ChatOpenAI,
+    settings: Settings,
     db_path: str,
     learning_area: str,
     count: int,
@@ -347,12 +332,8 @@ def _request_questions(
     def calculator(expression: str) -> str:
         """Evaluate an arithmetic expression safely."""
         logger.info("tool calculator is invoked")
-        try:
-            value = _calculate_expression(expression)
-            result_value: int | float = int(value) if value.is_integer() else value
-            return json.dumps({"expression": expression, "result": result_value}, ensure_ascii=True)
-        except Exception as exc:  # noqa: BLE001
-            return json.dumps({"expression": expression, "error": str(exc)}, ensure_ascii=True)
+        payload = _invoke_calculator_tool(expression=expression, settings=settings)
+        return json.dumps(payload, ensure_ascii=True)
 
     tool_registry = {
         "question_duplicate_check": question_duplicate_check,
@@ -506,6 +487,7 @@ def generate_questions(
 
         generated_batch = _request_questions(
             llm=llm,
+            settings=settings,
             db_path=settings.sqlite_path,
             learning_area=learning_area,
             count=count,
@@ -528,6 +510,7 @@ def generate_questions(
                 if index < len(generated_batch)
                 else _request_questions(
                     llm=llm,
+                    settings=settings,
                     db_path=settings.sqlite_path,
                     learning_area=learning_area,
                     count=1,
@@ -575,6 +558,7 @@ def generate_questions(
                 retries += 1
                 candidate = _request_questions(
                     llm=llm,
+                    settings=settings,
                     db_path=settings.sqlite_path,
                     learning_area=learning_area,
                     count=1,

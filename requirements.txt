@@ -3,6 +3,8 @@ uvicorn==0.34.2
 langchain-openai==0.2.14
 httpx==0.28.1
 pydantic-settings==2.9.1
+mcp==1.27.1
+langchain-mcp-adapters==0.1.14
 pytest==8.3.5
 
 
