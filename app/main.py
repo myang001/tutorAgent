@@ -1,5 +1,6 @@
 import logging
 import traceback
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -9,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import iterate_in_threadpool
+from starlette.responses import Response
 
 from app.agent import generate_questions
 from app.config import Settings, get_settings
@@ -34,14 +36,26 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 
 @app.middleware("http")
-async def log_http_requests(request: Request, call_next):
+async def log_http_requests(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Log request and response details for API endpoints.
+
+    Args:
+        request: Incoming HTTP request.
+        call_next: FastAPI middleware callback.
+
+    Returns:
+        Response: Outgoing HTTP response.
+    """
     api_paths = ("/health", "/questions", "/answers", "/stats/")
     if not request.url.path.startswith(api_paths):
         return await call_next(request)
 
     request_params = dict(request.query_params)
     request_body_bytes = await request.body()
-    request_body = request_body_bytes.decode("utf-8", errors="replace") if request_body_bytes else ""
+    request_body = _decode_bytes(request_body_bytes)
     logger.info("request_params=%s request_body=%s", request_params, request_body)
 
     try:
@@ -51,17 +65,8 @@ async def log_http_requests(request: Request, call_next):
         raise
 
     response_headers = dict(response.headers)
-    response_body_bytes = getattr(response, "body", None)
-
-    if (response_body_bytes is None or response_body_bytes == b"") and hasattr(response, "body_iterator"):
-        response_chunks = [chunk async for chunk in response.body_iterator]
-        response_body_bytes = b"".join(
-            chunk if isinstance(chunk, bytes) else str(chunk).encode("utf-8", errors="replace")
-            for chunk in response_chunks
-        )
-        response.body_iterator = iterate_in_threadpool(iter(response_chunks))
-
-    response_body = response_body_bytes.decode("utf-8", errors="replace") if response_body_bytes else ""
+    response_body_bytes = await _extract_response_body_bytes(response=response)
+    response_body = _decode_bytes(response_body_bytes)
     logger.info("response_headers=%s response_body=%s", response_headers, response_body)
     return response
 
@@ -136,19 +141,100 @@ class SuccessRateResponse(BaseModel):
     details_by_learning_area: dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]]
 
 
+def _decode_bytes(value: bytes | None) -> str:
+    """Decode bytes into UTF-8 text safely.
+
+    Args:
+        value: Optional bytes payload.
+
+    Returns:
+        str: Decoded text or an empty string when no payload is provided.
+    """
+    return value.decode("utf-8", errors="replace") if value else ""
+
+
+async def _extract_response_body_bytes(response: Response) -> bytes | None:
+    """Read response body bytes without consuming streamed responses.
+
+    Args:
+        response: Response from downstream middleware/handler.
+
+    Returns:
+        bytes | None: Raw response body bytes.
+    """
+    response_body_bytes = getattr(response, "body", None)
+    if (response_body_bytes is not None and response_body_bytes != b"") or not hasattr(response, "body_iterator"):
+        return response_body_bytes
+
+    response_chunks = [chunk async for chunk in response.body_iterator]
+    response.body_iterator = iterate_in_threadpool(iter(response_chunks))
+    return b"".join(
+        chunk if isinstance(chunk, bytes) else str(chunk).encode("utf-8", errors="replace")
+        for chunk in response_chunks
+    )
+
+
+def _to_success_rate_stats(raw_stats: dict[str, Any]) -> SuccessRateStats:
+    """Convert raw success-rate values from storage into a typed response model.
+
+    Args:
+        raw_stats: Raw stats mapping from storage.
+
+    Returns:
+        SuccessRateStats: Typed stats model.
+    """
+    return SuccessRateStats(
+        attempts=int(raw_stats["attempts"]),
+        correct=int(raw_stats["correct"]),
+        success_rate=float(raw_stats["success_rate"]),
+    )
+
+
+def _build_success_rate_by_difficulty(
+    raw_stats: dict[str, dict[str, Any]],
+) -> dict[Literal["easy", "medium", "hard"], SuccessRateStats]:
+    """Build per-difficulty success-rate response payload.
+
+    Args:
+        raw_stats: Storage output keyed by difficulty.
+
+    Returns:
+        dict[Literal["easy", "medium", "hard"], SuccessRateStats]: Parsed stats payload.
+    """
+    return {
+        difficulty: _to_success_rate_stats(stats)
+        for difficulty, stats in raw_stats.items()
+    }
+
+
 def _db_path() -> str:
+    """Return the active SQLite path after ensuring schema initialization.
+
+    Returns:
+        str: Initialized SQLite path.
+    """
     settings = get_settings()
     ensure_initialized(settings.sqlite_path)
     return settings.sqlite_path
 
 
 @app.get("/", include_in_schema=False)
-def index() -> FileResponse:
+async def index() -> FileResponse:
+    """Serve the single-page application entry point.
+
+    Returns:
+        FileResponse: Static index HTML file.
+    """
     return FileResponse(static_dir / "index.html")
 
 
 @app.get("/health")
-def health() -> dict[str, object]:
+async def health() -> dict[str, object]:
+    """Return API and database health information.
+
+    Returns:
+        dict[str, object]: Health payload with DB initialization status.
+    """
     settings = get_settings()
     db_info: dict[str, object] = {
         "path": settings.sqlite_path,
@@ -173,7 +259,7 @@ def health() -> dict[str, object]:
     responses={502: {"model": ErrorResponse, "description": "OpenAI provider failure"}},
     response_model_exclude_none=True,
 )
-def get_questions(
+async def get_questions(
     learning_area: Annotated[str | None, Query(description="Math learning area")] = None,
     count: Annotated[int | None, Query(ge=1, description="Requested question count")] = None,
     difficulty: Annotated[
@@ -181,6 +267,19 @@ def get_questions(
         Query(description="Optional question difficulty: easy, medium, or hard"),
     ] = None,
 ) -> list[QuestionItem]:
+    """Generate and persist question records, then return public question payloads.
+
+    Args:
+        learning_area: Optional curriculum learning area.
+        count: Optional requested question count.
+        difficulty: Optional difficulty filter.
+
+    Returns:
+        list[QuestionItem]: Generated question items with IDs.
+
+    Raises:
+        HTTPException: Raised with 502 when generation or validation fails.
+    """
     settings: Settings = get_settings()
     normalized_learning_area = (learning_area or "").strip() or settings.default_learning_area
     requested_count = count if count is not None else settings.default_count
@@ -234,8 +333,19 @@ def get_questions(
         raise HTTPException(status_code=502, detail=detail) from exc
 
 
-@app.post("/answers", response_model=SubmitAnswersResponse)
-def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
+@app.post("/answers")
+async def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
+    """Validate submitted answers and return marking results and summary stats.
+
+    Args:
+        payload: User answer submission payload.
+
+    Returns:
+        SubmitAnswersResponse: Marking outcome and success-rate aggregates.
+
+    Raises:
+        HTTPException: Raised for duplicate IDs or unknown question IDs.
+    """
     question_ids = [item.question_id for item in payload.answers]
 
     if len(question_ids) != len(set(question_ids)):
@@ -289,14 +399,7 @@ def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
         score_percent=round((correct_count / total_count) * 100, 2),
     )
     success_rate_raw = get_success_rate_by_difficulty(_db_path())
-    success_rate_by_difficulty = {
-        difficulty: SuccessRateStats(
-            attempts=int(stats["attempts"]),
-            correct=int(stats["correct"]),
-            success_rate=float(stats["success_rate"]),
-        )
-        for difficulty, stats in success_rate_raw.items()
-    }
+    success_rate_by_difficulty = _build_success_rate_by_difficulty(raw_stats=success_rate_raw)
 
     return SubmitAnswersResponse(
         results=results,
@@ -305,17 +408,16 @@ def submit_answers(payload: SubmitAnswersRequest) -> SubmitAnswersResponse:
     )
 
 
-@app.get("/stats/success-rate", response_model=SuccessRateResponse)
-def get_success_rate() -> SuccessRateResponse:
+# noinspection PyTypeChecker
+@app.get("/stats/success-rate")
+async def get_success_rate() -> SuccessRateResponse:
+    """Return global and per-learning-area success-rate metrics.
+
+    Returns:
+        SuccessRateResponse: Aggregated success-rate metrics.
+    """
     success_rate_raw = get_success_rate_by_difficulty(_db_path())
-    success_rate_by_difficulty = {
-        difficulty: SuccessRateStats(
-            attempts=int(stats["attempts"]),
-            correct=int(stats["correct"]),
-            success_rate=float(stats["success_rate"]),
-        )
-        for difficulty, stats in success_rate_raw.items()
-    }
+    success_rate_by_difficulty = _build_success_rate_by_difficulty(raw_stats=success_rate_raw)
 
     summary_raw = get_metrics_summary(_db_path())
     summary = MetricsSummary(
@@ -327,11 +429,7 @@ def get_success_rate() -> SuccessRateResponse:
     details_by_learning_area: dict[str, dict[Literal["easy", "medium", "hard"], SuccessRateStats]] = {}
     for learning_area, difficulty_stats in details_raw.items():
         details_by_learning_area[learning_area] = {
-            difficulty: SuccessRateStats(
-                attempts=int(stats["attempts"]),
-                correct=int(stats["correct"]),
-                success_rate=float(stats["success_rate"]),
-            )
+            difficulty: _to_success_rate_stats(stats)
             for difficulty, stats in difficulty_stats.items()
         }
 

@@ -11,13 +11,12 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from app.mcp.mcp_client import invoke_calculator_via_mcp
-from app.storage import get_recent_question_signatures, question_md5
 
 from app.config import Settings
+from app.mcp_server.mcp_client import get_calculator_mcp_tools, invoke_mcp_tool
+from app.storage import get_recent_question_signatures, question_md5
 
 logger = logging.getLogger(__name__)
-
 
 ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
 MAX_RETRIES_PER_QUESTION = 2
@@ -48,7 +47,9 @@ For each generated question, silently do this workflow before writing JSON:
 Before writing the final JSON, use these tools as needed:
 - `question_duplicate_check`
 - `question_similarity_check`
-- `calculator` for exact arithmetic
+- `calculator` for exact arithmetic calculations only.
+
+Should check duplicate question and similar question first before calling tool `calculator`, and if the question is flagged as duplicate or too similar, must revise the question and check again until it is not flagged or you have tried 3 times. If after 3 tries it is still flagged, then abandon that question and move on to the next one.
 
 Always include solution_steps for each question, showing the reasoning and calculations that lead to the correct answer.
 Return exactly a JSON array where each item is an object with:
@@ -72,6 +73,14 @@ No markdown and no extra text.
 
 
 def _extract_text_content(content: Any) -> str:
+    """Extract plain text from LLM response content blocks.
+
+    Args:
+        content: Raw content returned by the LLM.
+
+    Returns:
+        str: Flattened text representation.
+    """
     if isinstance(content, str):
         return content
 
@@ -87,10 +96,66 @@ def _extract_text_content(content: Any) -> str:
     return str(content)
 
 
+def _serialize_tool_result(result: Any) -> str:
+    """Serialize tool results into a text payload for ToolMessage.
+
+    Args:
+        result: Tool return value.
+
+    Returns:
+        str: JSON/text serialized tool payload.
+    """
+    if isinstance(result, str):
+        return result
+    if isinstance(result, (dict, list)):
+        return json.dumps(result, ensure_ascii=True)
+    return str(result)
+
+
+def _invoke_tool_impl(
+    tool_name: str,
+    tool_impl: Any,
+    tool_args: dict[str, Any],
+    settings: Settings,
+) -> Any:
+    """Invoke either MCP-backed or local tools using a shared interface.
+
+    Args:
+        tool_name: Name of the requested tool.
+        tool_impl: Bound tool implementation instance.
+        tool_args: Normalized arguments for invocation.
+        settings: Runtime settings used for timeout configuration.
+
+    Returns:
+        Any: Raw tool response.
+    """
+    if tool_name == "calculator":
+        logger.info("tool calculator is invoked via MCP")
+        return invoke_mcp_tool(
+            tool_impl,
+            tool_args,
+            timeout_seconds=settings.mcp_calculator_timeout_seconds,
+        )
+
+    return tool_impl.invoke(tool_args)
+
+
 def _parse_questions(
     raw_text: str,
     requested_difficulty: str | None,
 ) -> list[dict[str, Any]]:
+    """Validate and normalize question payloads returned by the LLM.
+
+    Args:
+        raw_text: Raw JSON text from model output.
+        requested_difficulty: Optional enforced difficulty.
+
+    Returns:
+        list[dict[str, Any]]: Normalized question objects.
+
+    Raises:
+        ValueError: If JSON/schema/content validation fails.
+    """
     try:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
@@ -184,6 +249,16 @@ def _parse_questions(
 
 
 def _build_user_prompt(learning_area: str, count: int, difficulty: str | None) -> str:
+    """Build the generation prompt with target topic and difficulty.
+
+    Args:
+        learning_area: Requested curriculum area.
+        count: Number of questions requested.
+        difficulty: Optional fixed difficulty.
+
+    Returns:
+        str: User prompt for the generator model.
+    """
     difficulty_instruction = (
         f"Target difficulty: {difficulty}. Use this exact difficulty for every question.\n"
         if difficulty
@@ -198,6 +273,15 @@ def _build_user_prompt(learning_area: str, count: int, difficulty: str | None) -
 
 
 def _normalize_question_text(text: str, abstract_numbers: bool) -> str:
+    """Normalize question text to support novelty comparisons.
+
+    Args:
+        text: Raw question text.
+        abstract_numbers: Whether to replace numeric values with placeholders.
+
+    Returns:
+        str: Normalized comparable form.
+    """
     normalized = text.lower().strip()
     if abstract_numbers:
         normalized = re.sub(r"\d+(?:\.\d+)?", " <n> ", normalized)
@@ -210,6 +294,16 @@ def _find_similarity_conflict(
     historical_texts: list[str],
     historical_md5s: set[str],
 ) -> str | None:
+    """Detect whether a candidate question duplicates historical content.
+
+    Args:
+        question_text: Candidate question stem.
+        historical_texts: Previously accepted question stems.
+        historical_md5s: MD5 signatures for exact duplicate checks.
+
+    Returns:
+        str | None: Conflict reason when found, otherwise None.
+    """
     if question_md5(question_text) in historical_md5s:
         return "duplicate question stem"
 
@@ -238,23 +332,6 @@ def _find_similarity_conflict(
     return None
 
 
-def _invoke_calculator_tool(expression: str, settings: Settings) -> dict[str, Any]:
-    try:
-        payload = invoke_calculator_via_mcp(
-            expression,
-            command=settings.mcp_calculator_command,
-            timeout_seconds=settings.mcp_calculator_timeout_seconds,
-        )
-        if "result" in payload or "error" in payload:
-            return {"expression": expression, **payload}
-        return {
-            "expression": expression,
-            "error": "MCP calculator response missing result/error fields.",
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {"expression": expression, "error": str(exc)}
-
-
 def _request_questions(
     llm: ChatOpenAI,
     settings: Settings,
@@ -263,9 +340,31 @@ def _request_questions(
     count: int,
     difficulty: str | None,
 ) -> list[dict[str, Any]]:
+    """Run generator tool-loop and return validated question payloads.
+
+    Args:
+        llm: Question generation model.
+        settings: Runtime settings.
+        db_path: SQLite database path.
+        learning_area: Requested curriculum area.
+        count: Number of questions requested.
+        difficulty: Optional fixed difficulty.
+
+    Returns:
+        list[dict[str, Any]]: Validated generated questions.
+
+    Raises:
+        RuntimeError: If MCP calculator tool is unavailable.
+        ValueError: If model output remains invalid.
+    """
     cached_signatures: list[dict[str, str]] | None = None
 
     def get_cached_signatures() -> list[dict[str, str]]:
+        """Fetch and cache recent signatures for duplicate checks.
+
+        Returns:
+            list[dict[str, str]]: Recent question signatures.
+        """
         nonlocal cached_signatures
         if cached_signatures is None:
             cached_signatures = get_recent_question_signatures(
@@ -274,9 +373,19 @@ def _request_questions(
                 difficulty=difficulty,
                 limit=TOOL_HISTORY_LOOKBACK_LIMIT,
             )
+        assert cached_signatures is not None
         return cached_signatures
 
     def normalize_tool_args(tool_name: str, raw_args: Any) -> dict[str, Any]:
+        """Normalize tool call arguments emitted by the LLM.
+
+        Args:
+            tool_name: Name of tool being called.
+            raw_args: Raw args payload from the model.
+
+        Returns:
+            dict[str, Any]: Normalized argument dictionary.
+        """
         if isinstance(raw_args, dict):
             return raw_args
 
@@ -328,17 +437,22 @@ def _request_questions(
         }
         return json.dumps(payload, ensure_ascii=True)
 
-    @tool("calculator")
-    def calculator(expression: str) -> str:
-        """Evaluate an arithmetic expression safely."""
-        logger.info("tool calculator is invoked")
-        payload = _invoke_calculator_tool(expression=expression, settings=settings)
-        return json.dumps(payload, ensure_ascii=True)
+    calculator_tools = get_calculator_mcp_tools(
+        command=settings.mcp_calculator_command,
+        timeout_seconds=settings.mcp_calculator_timeout_seconds,
+    )
+    calculator_tool = next(
+        (tool_impl for tool_impl in calculator_tools if getattr(tool_impl, "name", "") == "calculator"),
+        None,
+    )
+    if calculator_tool is None:
+        raise RuntimeError("MCP server did not expose a calculator tool.")
+    logger.info("MCP calculator tool is registered")
 
     tool_registry = {
         "question_duplicate_check": question_duplicate_check,
         "question_similarity_check": question_similarity_check,
-        "calculator": calculator,
+        "calculator": calculator_tool,
     }
     llm_with_tools = llm.bind_tools(list(tool_registry.values()))
     user_prompt = _build_user_prompt(learning_area=learning_area, count=count, difficulty=difficulty)
@@ -374,7 +488,14 @@ def _request_questions(
                 continue
             tool_args = normalize_tool_args(tool_name, call.get("args"))
             try:
-                tool_result = tool_impl.invoke(tool_args)
+                tool_result = _serialize_tool_result(
+                    _invoke_tool_impl(
+                        tool_name=tool_name,
+                        tool_impl=tool_impl,
+                        tool_args=tool_args,
+                        settings=settings,
+                    )
+                )
             except Exception as exc:  # noqa: BLE001
                 tool_result = json.dumps(
                     {
@@ -424,6 +545,18 @@ def _request_questions(
 
 
 def _judge_question(llm_judge: ChatOpenAI, question: dict[str, Any]) -> tuple[bool, str]:
+    """Validate a generated question using a secondary judge model.
+
+    Args:
+        llm_judge: Judge model instance.
+        question: Candidate question payload.
+
+    Returns:
+        tuple[bool, str]: Validation result and reason.
+
+    Raises:
+        ValueError: If judge output is malformed.
+    """
     judge_payload = {
         "question": question.get("question"),
         "options": question.get("options"),
@@ -461,6 +594,21 @@ def generate_questions(
     difficulty: str | None,
     settings: Settings,
 ) -> list[dict[str, Any]]:
+    """Generate, validate, and deduplicate questions for API responses.
+
+    Args:
+        learning_area: Requested curriculum area.
+        count: Number of questions required.
+        difficulty: Optional fixed difficulty.
+        settings: Runtime settings containing model and DB configuration.
+
+    Returns:
+        list[dict[str, Any]]: Final accepted question set.
+
+    Raises:
+        RuntimeError: If required model settings are missing.
+        ValueError: If no acceptable questions are produced.
+    """
     if not settings.openai_api_key:
         raise RuntimeError("Missing OPENAI_API_KEY.")
     if not settings.openai_judge_model:
