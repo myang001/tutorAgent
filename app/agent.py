@@ -13,6 +13,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from app.config import Settings
+from app.graph.prebuilt import run_prebuilt_react_graph
 from app.mcp_server.mcp_client import get_calculator_mcp_tools, invoke_mcp_tool
 from app.storage import get_recent_question_signatures, question_md5
 
@@ -452,8 +453,23 @@ def _request_questions(
         "question_similarity_check": question_similarity_check,
         "calculator": calculator_tool,
     }
-    llm_with_tools = llm.bind_tools(list(tool_registry.values()))
     user_prompt = _build_user_prompt(learning_area=learning_area, count=count, difficulty=difficulty)
+
+    # Prefer pre-built LangGraph orchestration when supported by the runtime model.
+    prebuilt_raw_text = run_prebuilt_react_graph(
+        llm=llm,
+        system_prompt=SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        tools=list(tool_registry.values()),
+        max_tool_rounds=4,
+    )
+    if prebuilt_raw_text is not None and prebuilt_raw_text.strip():
+        return _parse_questions(
+            prebuilt_raw_text,
+            requested_difficulty=difficulty,
+        )
+
+    llm_with_tools = llm.bind_tools(list(tool_registry.values()))
     request_chain = (
         ChatPromptTemplate.from_messages(
             [
