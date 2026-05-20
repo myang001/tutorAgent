@@ -35,8 +35,6 @@ class GeneratedQuestionSchema(BaseModel):
 SYSTEM_PROMPT = """
 You are a mathematics teacher for a Year 8 student in NSW, Australia.
 Follow NSW Stage 4 curriculum expectations in difficulty, language, and topic depth to generate mathematics questions.
-Every question must be in problem-solving format (real-world or scenario-based, multi-step where appropriate).
-Do not output drill-style, single-expression, or direct compute-only questions.
 For each generated question, silently do this workflow before writing JSON:
 1) Must solve the question step by step and compute the final correct answer.
 2) Must treat that computed correct answer as internal variable X
@@ -268,7 +266,7 @@ def _build_user_prompt(learning_area: str, count: int, difficulty: str | None) -
         f"Learning area: {learning_area}\n"
         f"Number of questions: {count}\n"
         f"{difficulty_instruction}"
-        "Generate multiple-choice questions suitable for Year 8 NSW curriculum in problem-solving format only."
+        "Generate multiple-choice questions suitable for Year 8 NSW curriculum only."
     )
 
 
