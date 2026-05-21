@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -13,7 +14,13 @@ from starlette.concurrency import iterate_in_threadpool
 from starlette.responses import Response
 
 from app.agent import generate_questions
-from app.config import Settings, get_settings
+from app.config import (
+    Settings,
+    get_cors_allow_headers,
+    get_cors_allow_methods,
+    get_cors_allow_origins,
+    get_settings,
+)
 from app.storage import (
     ensure_initialized,
     get_details_by_learning_area,
@@ -31,6 +38,15 @@ logger = logging.getLogger("app.api")
 
 app = FastAPI(title="NSW Year 8 Maths Question Agent API", version="0.1.0")
 static_dir = Path(__file__).resolve().parent / "static"
+
+cors_settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_cors_allow_origins(cors_settings),
+    allow_credentials=cors_settings.cors_allow_credentials,
+    allow_methods=get_cors_allow_methods(cors_settings),
+    allow_headers=get_cors_allow_headers(cors_settings),
+)
 
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 

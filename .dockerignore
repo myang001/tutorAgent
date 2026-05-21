@@ -1,0 +1,20 @@
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+
+# Local environment files
+.env
+.env.*
+
+# Local data and IDE output
+data/*.sqlite3
+*.iml
+
+# VCS and docs not needed at runtime
+.git/
+.gitignore
+tests/
+

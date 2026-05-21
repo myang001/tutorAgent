@@ -68,6 +68,10 @@ OPENAI_JUDGE_MODEL=gpt-4.1
 SQLITE_PATH=data/tutor_agent.sqlite3
 MCP_CALCULATOR_COMMAND="python -m app.mcp.calculator_server"
 MCP_CALCULATOR_TIMEOUT_SECONDS=5
+CORS_ALLOW_ORIGINS=http://127.0.0.1:5500,http://localhost:5173
+CORS_ALLOW_METHODS=GET,POST,OPTIONS
+CORS_ALLOW_HEADERS=*
+CORS_ALLOW_CREDENTIALS=false
 ```
 
 ### Calculator tool via local MCP server
@@ -86,6 +90,42 @@ Or with uvicorn directly:
 
 ```powershell
 uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+## Docker
+
+Build and run the app in a container:
+
+```powershell
+docker build -t tutor-agent:local .
+docker run --rm -p 8000:8000 `
+  -e OPENAI_API_KEY="your_real_key_here" `
+  -e OPENAI_MODEL="gpt-4.1" `
+  -e OPENAI_JUDGE_MODEL="gpt-4.1" `
+  -e SQLITE_PATH="/var/data/tutor_agent.sqlite3" `
+  -e CORS_ALLOW_ORIGINS="http://localhost:5173" `
+  -v "${PWD}\\data:/var/data" `
+  tutor-agent:local
+```
+
+## Deploy To Render (Docker)
+
+- Commit `Dockerfile`, `.dockerignore`, and `render.yaml`.
+- Create a new **Blueprint** service in Render and point it to this repository.
+- Set `OPENAI_API_KEY` in the Render dashboard (secret value).
+- Keep SQLite on a persistent disk using mount path `/var/data`.
+- Update `CORS_ALLOW_ORIGINS` to your frontend domain(s), comma-separated.
+
+Example production values:
+
+```text
+SQLITE_PATH=/var/data/tutor_agent.sqlite3
+DEBUG_ERRORS=false
+SKIP_SSL_VERIFY=false
+CORS_ALLOW_ORIGINS=https://your-frontend-domain.com
+CORS_ALLOW_METHODS=GET,POST,OPTIONS
+CORS_ALLOW_HEADERS=*
+CORS_ALLOW_CREDENTIALS=false
 ```
 
 Run with explicit calculator MCP command override:

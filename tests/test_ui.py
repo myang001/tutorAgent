@@ -61,3 +61,11 @@ def test_static_assets_are_available():
     assert "metrics-table" in js_response.text
     assert "solution_steps" in js_response.text
 
+
+def test_api_includes_cors_headers_for_frontend_requests():
+    response = client.get("/health", headers={"Origin": "http://localhost:5173"})
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "*"
+
+
